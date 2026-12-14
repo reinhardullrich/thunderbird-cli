@@ -90,6 +90,21 @@ function scheduleReconnect() {
   }, delay);
 }
 
+// Outlook can ignore white-space: pre-wrap. Use explicit breaks and append text as nodes.
+function plainTextToHtml(text) {
+  const doc = new DOMParser().parseFromString("", "text/html");
+  const intro = doc.createElement("div");
+  for (const paragraph of text.replace(/\r\n?/g, "\n").trim().split(/\n\s*\n/)) {
+    const p = doc.createElement("p");
+    paragraph.split("\n").forEach((line, i) => {
+      if (i) p.append(doc.createElement("br"));
+      p.append(line);
+    });
+    intro.append(p);
+  }
+  return intro.outerHTML;
+}
+
 // Insert only new text: rebuilding the whole quote loses native inline-image state.
 async function prependComposeContent(tabId, content, isPlainText = false) {
   function insert(content, isPlainText) {
@@ -108,7 +123,7 @@ async function prependComposeContent(tabId, content, isPlainText = false) {
   const result = await messenger.tabs.executeScript(tabId, {
     code: `(${insert.toString()})(${JSON.stringify(content)}, ${JSON.stringify(isPlainText)})`,
   });
-  if (result.length !== 1 || result[0] !== true) throw new Error("Compose insertion was not confirmed");
+  if (result?.length !== 1 || result[0] !== true) throw new Error("Compose insertion was not confirmed");
 }
 
 // Start connection
@@ -571,19 +586,14 @@ async function handleRequest({ method, path, body }) {
     try {
       const original = await messenger.compose.getComposeDetails(tab.id);
       const update = {};
-      if (replyBody && !original.isPlainText) {
+      if (replyBody && !original.isPlainText && isHTML) {
         const doc = new DOMParser().parseFromString("", "text/html");
         const intro = doc.createElement("div");
-        if (isHTML) intro.innerHTML = replyBody;
-        else for (const paragraph of replyBody.trim().split(/\n\s*\n/)) {
-          const p = doc.createElement("p");
-          p.textContent = paragraph;
-          p.style.whiteSpace = "pre-wrap";
-          intro.append(p);
-        }
+        intro.innerHTML = replyBody;
         await prependComposeContent(tab.id, intro.outerHTML);
       } else if (replyBody) {
-        await prependComposeContent(tab.id, replyBody + "\n\n", true);
+        const content = original.isPlainText ? replyBody + "\n\n" : plainTextToHtml(replyBody);
+        await prependComposeContent(tab.id, content, original.isPlainText);
       }
       if (to !== undefined) Object.assign(update, { to, cc: [], bcc: [] });
       if (Object.keys(update).length) await messenger.compose.setComposeDetails(tab.id, update);
@@ -618,21 +628,13 @@ async function handleRequest({ method, path, body }) {
         !recipients.length || recipients.some(a => typeof a !== "string" || !a.includes("@") || /[\r\n]/.test(a))) {
       throw new Error("INVALID_ARGS: positive messageId, recipient addresses and string body required");
     }
-    const tab = await messenger.compose.beginForward(
-      messageId, "forwardInline", { to: recipients, cc: [], bcc: [] }
-    );
+    // Omit cc/bcc so Thunderbird keeps the identity's automatic recipients.
+    const tab = await messenger.compose.beginForward(messageId, "forwardInline", { to: recipients });
     try {
-      const original = await messenger.compose.getComposeDetails(tab.id);
       if (fwdBody) {
-        if (original.isPlainText) {
-          await prependComposeContent(tab.id, fwdBody + "\n\n", true);
-        } else {
-          const doc = new DOMParser().parseFromString("", "text/html");
-          const intro = doc.createElement("div");
-          intro.textContent = fwdBody;
-          intro.setAttribute("style", "white-space: pre-wrap; margin-bottom: 1em");
-          await prependComposeContent(tab.id, intro.outerHTML);
-        }
+        const { isPlainText } = await messenger.compose.getComposeDetails(tab.id);
+        const content = isPlainText ? fwdBody + "\n\n" : plainTextToHtml(fwdBody);
+        await prependComposeContent(tab.id, content, isPlainText);
       }
       const result = await messenger.compose.getComposeDetails(tab.id);
       if (result.type !== "forward" || result.relatedMessageId !== messageId) {

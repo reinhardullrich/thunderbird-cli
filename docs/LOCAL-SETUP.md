@@ -71,7 +71,8 @@ extension registry. Keep backups until verification succeeds, then use Trash.
 Use escaped minimal HTML paragraphs for proportional new-message text; plain text
 also works. Replies normally take plain text and keep the original native HTML or
 plain quotation. Reply identity comes from `accounts`/`identities`. Explicit `--to`
-overrides clear Cc/Bcc. Attachments are limited to 25 MiB total. Check genuine reply
+overrides on replies clear Cc/Bcc. Inline forwards keep the identity's automatic
+Cc/Bcc recipients. Attachments are limited to 25 MiB total. Check genuine reply
 linkage, recipients, body and attachments before handing an open draft to the user.
 Thunderbird may autosave drafts, but no message is sent without an enabled send
 policy and an explicit send request. A partial failure names the already-open

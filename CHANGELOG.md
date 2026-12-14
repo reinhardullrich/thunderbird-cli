@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add-on-enforced JSON access policy shared by CLI and optional MCP: always-on reading/searching, switchable attachment downloads (on by default), draft preparation, and separately gated sending/mailbox operations. XPI builds validate settings and derive native permissions; `tb access` reports the installed policy. Existing installed or signed upstream add-ons are unchanged.
 
 ### Fixed
+- Plain-text notes in HTML replies and inline forwards use explicit line breaks for Outlook. Inline forwards keep Thunderbird's automatic CC/BCC recipients (adapted from upstream #50 and #51).
 - General searches now match subject, sender or body by default, with explicit CLI `search --body-only` and MCP `searchMode: "body"`. This uses native queries, not the Gloda index, and never silently retries a failed search in a narrower mode.
 - CLI and MCP reject unsafe request paths before HTTP; bridge and clients distinguish timeouts, disconnected extensions and missing resources. Timeout errors warn that native work may continue.
 - HTML replies and inline forwards insert new text into the native editor without rebuilding quoted image nodes. Composer inspection reports inline image load state.

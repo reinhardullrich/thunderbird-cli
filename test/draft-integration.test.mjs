@@ -76,10 +76,10 @@ context.DOMParser = class {
     assert.equal(html, '', 'Never parse and replace the native quotation');
     const node = tag => ({ children: [], style: {}, textContent: '',
       append(child) { this.children.push(child); },
-      setAttribute(name, value) { assert.equal(name, 'style'); this.style.value = value; },
       get outerHTML() {
-        const content = this.innerHTML ?? (this.children.length
-          ? this.children.map(p => p.outerHTML).join('') : escape(this.textContent));
+        if (tag === 'br') return '<br>';
+        const content = this.innerHTML ?? (this.children.length ? this.children.map(child =>
+          typeof child === 'string' ? escape(child) : child.outerHTML).join('') : escape(this.textContent));
         return '<' + tag + '>' + content + '</' + tag + '>';
       },
     });
@@ -98,7 +98,7 @@ insertedHtml = undefined;
 await request({ method: 'POST', path: '/reply', body: { messageId: 42, body: '', open: true } });
 assert.equal(insertedHtml, undefined, 'Empty replies must leave the editor untouched');
 await request({ method: 'POST', path: '/reply', body: { messageId: 42, body: 'Best regards,\nReinhard', open: true } });
-assert.equal(insertedHtml, '<div><p>Best regards,\nReinhard</p></div>');
+assert.equal(insertedHtml, '<div><p>Best regards,<br>Reinhard</p></div>');
 await request({ method: 'POST', path: '/reply', body: { messageId: 42, body: '<b>HTML</b>', isHTML: true, open: true } });
 assert.equal(insertedHtml, '<div><b>HTML</b></div>');
 let newDetails;
@@ -125,7 +125,7 @@ context.messenger.compose.beginForward = async (id, type, details) => {
   assert.equal(details.plainTextBody, undefined);
   assert.equal(details.attachments, undefined);
   assert.equal(details.to[0], 'test@example.org');
-  assert.equal(details.cc.length + details.bcc.length, 0);
+  assert(!('cc' in details || 'bcc' in details), 'Let Thunderbird apply automatic CC/BCC');
   forwarded++;
   return { id: 7 };
 };
@@ -143,14 +143,15 @@ assert.equal((await request({ method: 'POST', path: '/forward', body: forward })
 assert.equal(insertedText, 'New note\nSignature\n\n');
 assert.equal(updated, undefined);
 assert.equal((await request({ method: 'GET', path: '/compose/7' })).attachments, nativeAttachments);
-updated = undefined;
+insertedText = undefined;
 await request({ method: 'POST', path: '/forward', body: { ...forward, body: '' } });
+assert.equal(insertedText, undefined, 'An empty note must not insert text');
 assert.equal(updated, undefined, 'An empty note must not rewrite the native body');
 original.isPlainText = false;
 original.body = '<div class="moz-forward-container">Original <b>HTML</b><img src="cid:bill"></div>';
-await request({ method: 'POST', path: '/forward', body: { ...forward, body: '<Not HTML>\n\nSignature' } });
+await request({ method: 'POST', path: '/forward', body: { ...forward, body: '<Not HTML>\r\nA & B\r\n\r\nSignature' } });
 assert.equal(updated, undefined, 'HTML forwards must not replace the native body');
-assert.equal(insertedHtml, '<div>&lt;Not HTML&gt;\n\nSignature</div>');
+assert.equal(insertedHtml, '<div><p>&lt;Not HTML&gt;<br>A &amp; B</p><p>Signature</p></div>');
 const inspected = await request({ method: 'GET', path: '/compose/7' });
 assert.equal(inspected.inlineImages[0].naturalWidth, 87);
 const beforeRejected = forwarded;
