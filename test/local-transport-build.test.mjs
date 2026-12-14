@@ -145,12 +145,17 @@ try {
   const service = fixture + '/local-runtime/thunderbird-cli-bridge.service';
   assert(fs.readFileSync(service, 'utf8').includes('Environment=TB_AUTH_TOKEN=\n'));
   if (process.platform === 'linux') {
-    // A headless runner may not have a login session. mkdtemp created this directory with mode 0700.
-    const verify = spawnSync('systemd-analyze', ['--user', 'verify', service], {
-      env: { ...process.env, XDG_RUNTIME_DIR: fixture }, encoding: 'utf8', timeout: 10000,
-    });
-    if (verify.error?.code === 'ENOENT') console.log('SKIP: systemd-analyze unavailable');
-    else { assert.equal(verify.status, 0, verify.stderr); assert.equal(verify.stderr, ''); }
+    // Keep systemd user socket paths short even in deeply nested CI checkouts.
+    const runtime = fs.mkdtempSync('/tmp/tb-xdg-');
+    try {
+      const verify = spawnSync('systemd-analyze', ['--user', 'verify', service], {
+        env: { ...process.env, XDG_RUNTIME_DIR: runtime }, encoding: 'utf8', timeout: 10000,
+      });
+      if (verify.error?.code === 'ENOENT') console.log('SKIP: systemd-analyze unavailable');
+      else { assert.equal(verify.status, 0, verify.stderr); assert.equal(verify.stderr, ''); }
+    } finally {
+      fs.rmSync(runtime, { recursive: true, force: true });
+    }
   }
   fs.writeFileSync(fixture + '/local-runtime/bridge.env', 'invalid');
   assert.notEqual(configure().status, 0, 'Invalid credentials must not be replaced');
