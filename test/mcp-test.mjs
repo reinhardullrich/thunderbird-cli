@@ -308,6 +308,21 @@ test("tools/list returns 12 tools", toolList, (r) => Array.isArray(r) && r.lengt
 test("each tool has name+description+inputSchema", toolList, (r) =>
   r.every((t) => t.name && t.description && t.inputSchema)
 );
+test("email_search recommends the MCP limit, not CLI --fields", toolList, (r) => {
+  const search = r.find((t) => t.name === "email_search");
+  return search?.inputSchema.properties.limit?.type === "integer" &&
+    /\blimit\b/.test(search.description) && !search.description.includes("--fields");
+});
+test("email_read documents HTML in both body modes", toolList, (r) =>
+  /default and full.*HTML/.test(r.find((t) => t.name === "email_read").description)
+);
+test("email_compose points to the CLI for identity IDs", toolList, (r) => {
+  const { description } = r.find((t) => t.name === "email_compose").inputSchema.properties.from;
+  return description.includes("tb identities") && !/email_stats|email_identities/.test(description);
+});
+test("email_mark describes an array even for one message", toolList, (r) =>
+  r.find((t) => t.name === "email_mark").description.includes("[123]")
+);
 
 console.log("\n\x1b[1mTools (12)\x1b[0m");
 
@@ -440,6 +455,19 @@ test(
   await client.callTool("email_mark", { messageIds: [1, 2, 3], flagged: true }),
   (r) => r.updated === 3
 );
+test(
+  "email_mark allows clearing a flag",
+  await client.callTool("email_mark", { messageIds: [1], junk: false }),
+  (r) => r.updated === 1
+);
+for (const [label, args] of [
+  ["scalar ID", { messageIds: 1, read: true }],
+  ["empty ID array", { messageIds: [], read: true }],
+  ["missing flags", { messageIds: [1] }],
+]) {
+  const result = await client.callTool("email_mark", args);
+  test(`email_mark rejects ${label}`, result, (r) => r.code === "INVALID_ARGS");
+}
 
 test(
   "email_archive operation=archive",

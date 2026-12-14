@@ -47,7 +47,7 @@ export const tools = [
   {
     name: "email_search",
     description:
-      "Search for emails across all accounts. Supports filters by sender, recipient, subject, date range, attachments, tags. Excludes junk by default. Use --fields to minimize token cost.",
+      "Search for emails across all accounts. Supports filters by sender, recipient, subject, date range, attachments, tags. Excludes junk by default. Use limit to cap the number of results.",
     inputSchema: {
       type: "object",
       properties: {
@@ -160,7 +160,7 @@ export const tools = [
   {
     name: "email_read",
     description:
-      "Read a specific email message. Modes: 'default' (headers + text body), 'headers' (cheapest), 'full' (with HTML), 'raw' (RFC822). Use maxBody to truncate long messages.",
+      "Read a message. Both default and full return headers, text and HTML when available. Use headers for metadata only, raw for RFC822, or check-download for download status. Use maxBody to truncate long messages.",
     inputSchema: {
       type: "object",
       properties: {
@@ -213,7 +213,7 @@ export const tools = [
   {
     name: "email_thread",
     description:
-      "Get the full conversation thread for a message — all related messages sorted chronologically, resolved across accounts via References/In-Reply-To headers.",
+      "Get the requested message and related messages in chronological order. threadMatch identifies ID matches (references), heuristic subject matches (subject), or the requested message if neither query found it (original).",
     inputSchema: {
       type: "object",
       properties: {
@@ -250,7 +250,7 @@ export const tools = [
         from: {
           type: "string",
           description:
-            "Identity ID to send from (use email_identities-equivalent or check email_stats for accounts)",
+            "Thunderbird sender identity ID, not an account ID or email address. List IDs with the CLI command tb identities. Omit to use Thunderbird's default.",
         },
         priority: {
           type: "string",
@@ -354,12 +354,13 @@ export const tools = [
   {
     name: "email_mark",
     description:
-      "Update message flags: read/unread, flagged/unflagged, junk/not-junk. Accepts a single ID or array of IDs for batch operations.",
+      "Pass a nonempty messageIds array, even for one message (e.g. [123]). Set at least one of read, flagged or junk to true or false.",
     inputSchema: {
       type: "object",
       properties: {
         messageIds: {
           type: "array",
+          minItems: 1,
           items: { type: "integer", minimum: 1 },
           description: "Message IDs",
         },
@@ -368,6 +369,7 @@ export const tools = [
         junk: { type: "boolean", description: "Mark junk (true) or not-junk (false)" },
       },
       required: ["messageIds"],
+      anyOf: [{ required: ["read"] }, { required: ["flagged"] }, { required: ["junk"] }],
     },
     handler: async (args, api) => {
       const props = {};

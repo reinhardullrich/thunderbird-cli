@@ -42,6 +42,17 @@ try {
     });
   }
 } finally { globalThis.fetch = originalFetch; }
+await test('both clients give searches longer without overriding an explicit timeout', async () => {
+  globalThis.fetch = async (_, opts) => ({ status: 200, json: async () => opts.headers['X-TB-Timeout'] });
+  try {
+    for (const module of ['../cli/src/client.js', '../mcp/src/client.js']) {
+      const { api } = await import(module);
+      assert.equal(await api('GET', '/health'), '30000');
+      assert.equal(await api('POST', '/messages/search', {}), '120000');
+      assert.equal(await api('POST', '/messages/search', {}, 4567), '4567');
+    }
+  } finally { globalThis.fetch = originalFetch; }
+});
 await test('both clients reject unsafe paths before making any HTTP request', async () => {
   let calls = 0;
   globalThis.fetch = async () => { calls++; return { status: 200, json: async () => ({}) }; };
@@ -116,7 +127,7 @@ const messenger = {
 const ctx = vm.createContext({ messenger, console, WebSocket: class {}, setTimeout() {}, clearTimeout() {} });
 // These regressions exercise explicitly enabled write operations on synthetic mail.
 ctx.TB_ACCESS_CONFIG = { send: true, tag: true };
-for (const file of ['access-control.js', 'thread-utils.js', 'background.js']) vm.runInContext(fs.readFileSync(new URL('../extension/src/' + file, import.meta.url), 'utf8'), ctx);
+for (const file of ['access-control.js', 'thread-utils.js', 'html-text.js', 'background.js']) vm.runInContext(fs.readFileSync(new URL('../extension/src/' + file, import.meta.url), 'utf8'), ctx);
 const handle = (method, path, body) => ctx.handleRequest({ method, path, body });
 await test('search defaults to fullText, preserves filters and never retries failed searches', async () => {
   const savedQuery = messenger.messages.query;
@@ -125,18 +136,19 @@ await test('search defaults to fullText, preserves filters and never retries fai
   try {
     for (const searchMode of [undefined, 'fulltext', 'body']) {
       const result = await handle('POST', '/messages/search', { query: 'invoice', searchMode,
-        fromAddress: 'sender', toAddress: 'recipient', subject: 'subject', limit: 25 });
+        fromAddress: 'sender@example.org', toAddress: 'Person <recipient@example.org>', subject: 'subject', limit: 25 });
       const q = queries.at(-1);
       assert.equal(q[searchMode === 'body' ? 'body' : 'fullText'], 'invoice');
       assert.equal(q[searchMode === 'body' ? 'fullText' : 'body'], undefined);
-      assert.equal(q.author, 'sender'); assert.equal(q.recipients, 'recipient');
+      assert.equal(q.author, 'sender@example.org'); assert.equal(q.recipients, 'Person <recipient@example.org>');
       assert.equal(q.subject, 'subject'); assert.equal(q.junk, false);
       assert.equal(result.searchMode, searchMode || 'fulltext');
     }
     const result = await handle('POST', '/messages/search', { query: '', subject: 'invoice' });
     assert.equal(queries.at(-1).body, undefined); assert.equal(queries.at(-1).fullText, undefined);
     assert.equal(result.searchMode, undefined);
-    for (const body of [{ query: 42 }, { query: 'x', searchMode: 'indexed' }, { searchMode: null }]) {
+    for (const body of [{ query: 42 }, { query: 'x', searchMode: 'indexed' }, { searchMode: null },
+                        { fromAddress: 42 }, { toAddress: ['recipient'] }]) {
       await assert.rejects(handle('POST', '/messages/search', body), e => e.code === 'INVALID_ARGS');
     }
     queries = [];
@@ -305,6 +317,56 @@ await test('HTML reply prepends content inside the native document without repla
   assert.equal(parsed.html, ''); assert(inserted.includes('<div><b>Answer</b></div>'));
   assert(!inserted.includes('<blockquote>')); assert.equal(details, undefined);
 });
+await test('search filters partial headers and orders all pages before limiting', async () => {
+  const { query, continueList } = messenger.messages;
+  const search = body => handle('POST', '/messages/search', body);
+  const row = (id, fields) => ({ ...header(id), date: new Date(2026, 0, id), author: 'A <a@example.org>', ...fields });
+  let native;
+  messenger.messages.query = async q => {
+    native = q;
+    return { messages: [row(1, { recipients: ['Team <me@example.net>'] })], id: 'next' };
+  };
+  messenger.messages.continueList = async () => ({ messages: [
+    row(2, { ccList: ['me@example.net'] }), row(3, { bccList: ['me@example.net'] }),
+    row(4, { author: 'other@else.net', recipients: ['me@example.net'] }),
+    row(5, { recipients: ['other@else.net'] }),
+  ] });
+  try {
+    const newest = await search({ limit: 1 });
+    assert.equal(newest.messages[0].id, 5);
+    assert.equal(newest.hasMore, true);
+    const partial = await search({ fromAddress: '@EXAMPLE.org', toAddress: 'Example.NET', limit: 2 });
+    assert.equal(native.author, undefined); assert.equal(native.recipients, undefined);
+    assert.equal(partial.messages.map(m => m.id).join(), '3,2');
+    assert.equal(partial.hasMore, true);
+    const mixed = await search({ fromAddress: 'a@example.org', toAddress: 'Team' });
+    assert.equal(native.author, 'a@example.org');
+    assert.equal(mixed.messages.map(m => m.id).join(), '1');
+    assert.equal(mixed.hasMore, false);
+    const empty = await search({ limit: 0 });
+    assert.equal(empty.total, 0); assert.equal(empty.hasMore, true);
+  } finally { Object.assign(messenger.messages, { query, continueList }); }
+});
+await test('large searches format only the selected page and retain stable ties', async () => {
+  const { query } = messenger.messages;
+  const rows = Array.from({ length: 3000 }, (_, i) => ({
+    ...header(i + 1), date: i === 0 ? undefined : new Date(2026, 0, Math.floor(i / 2)),
+  }));
+  let formatted = 0;
+  for (const row of rows) {
+    if (row.date) row.date.toISOString = function () {
+      formatted++;
+      return Date.prototype.toISOString.call(this);
+    };
+  }
+  messenger.messages.query = async () => ({ messages: rows });
+  try {
+    const r = await handle('POST', '/messages/search', { limit: 3 });
+    assert.equal(r.messages.map(m => m.id).join(), '2999,3000,2997');
+    assert.equal(r.hasMore, true);
+    assert.equal(formatted, 3);
+  } finally { messenger.messages.query = query; }
+});
 await test('bulk filters and already-tagged messages are skipped before limiting', async () => {
   const saved = messenger.messages.continueList;
   messenger.messages.list = async () => ({ messages: [{ ...header(1), author: 'other' }], id: 'second' });
@@ -329,6 +391,135 @@ await test('attachment listing includes native text attachments', async () => {
 await test('text attachment is not merged into message body', async () => {
   const r = await handle('GET', '/messages/1'); assert.equal(r.parts.text, 'body'); assert.equal(r.parts.attachments[0]?.name, 'note.txt');
 });
+await test('attachments without part IDs stay separate on every read path', async () => {
+  const saved = messenger.messages.getFull;
+  messenger.messages.getFull = async () => ({ parts: [
+    { contentType: 'text/plain', body: 'Body' },
+    { contentType: 'text/plain', name: 'note.txt', body: 'File' },
+    { contentType: 'text/html', headers: { 'content-disposition': ['Attachment; filename=test.html'] }, body: '<p>File</p>' },
+    { contentType: 'message/rfc822', name: 'mail.eml', parts: [{ contentType: 'text/plain', body: 'Nested' }] },
+  ] });
+  try {
+    const [batch] = await handle('POST', '/messages/read-batch', { messageIds: [1] });
+    for (const { parts } of [batch, await handle('GET', '/messages/1'), await handle('GET', '/messages/1/full')]) {
+      assert.equal(parts.text, 'Body');
+      assert.equal(parts.html, '');
+      assert.equal(parts.attachments.map(a => a.name).join(), 'note.txt,unnamed,mail.eml');
+      assert(parts.attachments.every(a => a.partName === undefined));
+    }
+  } finally { messenger.messages.getFull = saved; }
+});
+await test('preformatted blocks preserve indentation, tabs, blank lines and nested formatting', async () => {
+  const text = nodeValue => ({ nodeType: 3, nodeValue });
+  const el = (nodeName, ...childNodes) => ({ nodeType: 1, nodeName, childNodes });
+  const pre = el('pre', text('   A   B\n'), el('code', text('\t1   2\n\n\n  3')), el('br'), text('  4  '));
+  const expected = '   A   B\n\t1   2\n\n\n  3\n  4  ';
+  const render = (...nodes) => {
+    ctx.document = { createElement: () => ({ content: el('fragment', ...nodes) }) };
+    return ctx.htmlToText('fixture');
+  };
+  try {
+    assert.equal(render(pre), expected);
+    assert.equal(render(el('p', text(' Before   block ')), pre, el('p', text(' After '))),
+      'Before block\n\n' + expected + '\n\nAfter');
+    assert.equal(render(pre, pre), expected + '\n\n' + expected);
+  } finally { delete ctx.document; }
+});
+await test('HTML-only reads extract visible text, preserve HTML and prefer native plain text', async () => {
+  const saved = messenger.messages.getFull;
+  const html = '<p>Hello<br>World</p><div hidden>skip</div><script>skip</script>';
+  const text = nodeValue => ({ nodeType: 3, nodeValue });
+  const el = (nodeName, ...childNodes) => ({ nodeType: 1, nodeName, childNodes });
+  let parses = 0;
+  ctx.document = { createElement(name) {
+    assert.equal(name, 'template');
+    return { set innerHTML(value) {
+      assert.equal(value, html);
+      parses++;
+      this.content = el('fragment', el('p', text('Hello'), el('br'), text('World')),
+        { ...el('div', text('skip')), hasAttribute: key => key === 'hidden' }, el('script', text('skip')));
+    } };
+  } };
+  const parts = [{ contentType: 'text/html', body: html }];
+  messenger.messages.getFull = async () => ({ parts });
+  try {
+    const read = await handle('GET', '/messages/1');
+    assert.equal(read.parts.html, html);
+    assert.equal(read.parts.text, 'Hello\nWorld');
+    assert.equal(read.parts.textFromHtml, true);
+    assert.equal(read.parts.textConversionWarning, undefined);
+    const [batch] = await handle('POST', '/messages/read-batch', { messageIds: [1] });
+    assert.equal(batch.parts.text, read.parts.text);
+    assert.equal(batch.parts.textFromHtml, true);
+    parts.push({ contentType: 'text/plain', body: 'native' });
+    const native = await handle('GET', '/messages/1');
+    assert.equal(native.parts.text, 'native');
+    assert.equal(native.parts.textFromHtml, undefined);
+    assert.equal(parses, 2);
+  } finally { messenger.messages.getFull = saved; delete ctx.document; }
+});
+await test('conversion failures keep HTML and attachments with a content-free warning on all read paths', async () => {
+  const saved = messenger.messages.getFull;
+  const html = '<p>Original message</p>';
+  ctx.document = { createElement() { throw new Error('private parser detail'); } };
+  messenger.messages.getFull = async () => ({ parts: [
+    { contentType: 'text/html', body: html },
+    { contentType: 'text/plain', name: 'note.txt', partName: '1.2' },
+  ] });
+  try {
+    const [batch] = await handle('POST', '/messages/read-batch', { messageIds: [1] });
+    for (const result of [batch, await handle('GET', '/messages/1'), await handle('GET', '/messages/1/full')]) {
+      assert.equal(result.parts.html, html);
+      assert.equal(result.parts.text, '');
+      assert.equal(result.parts.textFromHtml, undefined);
+      assert.match(result.parts.textConversionWarning, /conversion failed.*parts\.html/);
+      assert.equal(result.parts.attachments[0].name, 'note.txt');
+      assert.doesNotMatch(JSON.stringify(result), /private parser detail/);
+    }
+  } finally { messenger.messages.getFull = saved; delete ctx.document; }
+});
+await test('contact limit is checked before book access and applies across books', async () => {
+  let calls = 0;
+  messenger.addressBooks = { list: async () => { calls++; return [{ id: 'a' }, { id: 'b' }]; } };
+  messenger.contacts = { list: async id => [{ id }] };
+  const search = limit => handle('POST', '/contacts/search', { limit });
+  try {
+    for (const limit of [-1, null, '1', 1.5, 2 ** 53]) await assert.rejects(search(limit), /INVALID_ARGS/);
+    assert.equal((await search(0)).length, 0);
+    assert.equal(calls, 0);
+    assert.equal((await search(1)).length, 1);
+    assert.equal((await search()).length, 2);
+  } finally { delete messenger.addressBooks; delete messenger.contacts; }
+});
+await test('thread fails explicitly if neither raw nor full headers can be read', async () => {
+  const { getRaw, getFull } = messenger.messages;
+  messenger.messages.getRaw = async () => { throw new Error('raw unavailable'); };
+  messenger.messages.getFull = async () => { throw new Error('full unavailable'); };
+  try {
+    await assert.rejects(handle('GET', '/messages/1/thread'), /Thread header lookup failed: full unavailable/);
+    messenger.messages.getFull = async () => ({});
+    await assert.rejects(handle('GET', '/messages/1/thread'), /Missing message headers/);
+  } finally { Object.assign(messenger.messages, { getRaw, getFull }); }
+});
+await test('thread includes the selected message once even without an indexed match', async () => {
+  const { get, getRaw, getFull, query } = messenger.messages;
+  messenger.messages.get = async id => ({ ...header(id), subject: '', headerMessageId: '' });
+  messenger.messages.getRaw = async () => 'Date: Mon, 14 Dec 2026 10:00:00 +0000\r\n\r\nBody';
+  messenger.messages.getFull = async () => ({ headers: {} });
+  messenger.messages.query = async () => ({ messages: [] });
+  try {
+    for (const source of ['raw', 'full', 'unindexed']) {
+      if (source === 'full') messenger.messages.getRaw = async () => { throw Error('no raw'); };
+      if (source === 'unindexed') messenger.messages.get = get;
+      const r = await handle('GET', '/messages/42/thread');
+      assert.equal(r.count, 1, source);
+      assert.equal(r.thread[0].id, 42);
+      assert.equal(r.thread[0].threadMatch, 'original');
+    }
+    messenger.messages.query = async () => ({ messages: [header(42), header(42)] });
+    assert.equal((await handle('GET', '/messages/42/thread')).count, 1);
+  } finally { Object.assign(messenger.messages, { get, getRaw, getFull, query }); }
+});
 await test('thread query consumes later native pages', async () => {
   const r = await handle('GET', '/messages/1/thread'); assert(r.thread.some(m => m.id === 2));
 });
@@ -346,7 +537,9 @@ await test('sync status uses native message counts', async () => {
 const root = fileURLToPath(new URL('../', import.meta.url));
 const dir = fs.mkdtempSync(root + '.review-test-');
 let filename = '../escape.txt', received = 0, lastBody, listResult = { messages: [{ id: 9 }], bulkFiltersApplied: true }, lastListBody;
+let lastTimeout;
 const server = createServer(async (req, res) => {
+  lastTimeout = req.headers['x-tb-timeout'];
   let body = '';
   for await (const chunk of req) body += chunk;
   if (body) lastBody = JSON.parse(body);
@@ -355,6 +548,11 @@ const server = createServer(async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
   res.end(JSON.stringify(req.url === '/messages/list' ? listResult : req.url.endsWith('/attachments') ? [{ name: filename, partName: '1.2' }]
     : req.url.endsWith('/attachment') ? { data: Buffer.from('synthetic').toString('base64') }
+    : req.url === '/messages/read-batch' ? [{ id: 1, subject: 'ok' }, { id: 2, error: 'failed', code: 'NOT_FOUND' }]
+    : req.url === '/compose/5' ? { body: 'abcdef', plainTextBody: 'uvwxyz', inlineImages: [
+      { src: 'data:image/png;base64,abc', complete: true }, { src: 'abc' }] }
+    : req.url === '/messages/2' ? { parts: { html: '<img>' } }
+    : req.url === '/messages/3' ? { parts: { html: '<p>Original</p>', textConversionWarning: 'Conversion failure' } }
     : req.url === '/messages/1' ? { parts: { text: 'x'.repeat(2000) } } : { success: true }));
 });
 server.listen(0, '127.0.0.1'); await once(server, 'listening');
@@ -367,12 +565,55 @@ async function cli(args) {
   const [code] = await once(p, 'exit'); return { code, stdout, stderr };
 }
 try {
+  await test('CLI field projection keeps batch failures and their IDs visible', async () => {
+    const r = await cli(['--compact', '--fields', 'subject', 'read-batch', '1,2']);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(JSON.parse(r.stdout).data, [{ subject: 'ok' }, { id: 2, error: 'failed', code: 'NOT_FOUND' }]);
+  });
+  await test('CLI caps both compose bodies and inline image sources but keeps image metadata', async () => {
+    const r = await cli(['inspect-compose', '5', '--max-body', '3']);
+    assert.equal(r.code, 0, r.stderr);
+    const data = JSON.parse(r.stdout).data;
+    assert.equal(data.plainTextBody, 'uvw\n...[truncated]');
+    assert.equal(data.plainTextBodyTruncated, true);
+    assert.equal(data.body, 'abc\n...[truncated]');
+    assert.deepEqual(data.inlineImages, [{ src: 'dat\n...[truncated]', complete: true, srcTruncated: true }, { src: 'abc' }]);
+  });
+  await test('body-only reports HTML with no readable text instead of empty success', async () => {
+    const r = await cli(['read', '2', '--body-only']);
+    assert.notEqual(r.code, 0); assert.match(r.stderr, /parts\.html/);
+    const failed = await cli(['read', '3', '--body-only']);
+    assert.notEqual(failed.code, 0); assert.match(failed.stderr, /conversion failed.*parts\.html/);
+    assert.equal(failed.stdout, '');
+  });
+  await test('malformed numeric arguments never reach the bridge', async () => {
+    const before = received;
+    for (const args of [['search', 'x', '--limit', '1.5'], ['search', 'x', '--size-min', '1MB'],
+      ['search', 'x', '--size-max', ''], ['list', 'folder', '--offset', '-1'], ['recent', '--hours', '2h'],
+      ['contacts', '--limit', 'oops'], ['fetch', '1', '--limit', '2x'], ['read', '12x'],
+      ['tag', '1x', 'tag'], ['--max-body', '0', 'health'],
+      ['--timeout', '2147483648', 'health'], ['--timeout', '0', 'health'], ['health', '--max-body', '5x'],
+      ['bulk', 'mark-read', 'folder', '--limit', '2oops'], ['bulk', 'fetch', 'folder', '--limit', '2.5']]) {
+      const r = await cli(args);
+      assert.notEqual(r.code, 0, args.join(' '));
+      assert.equal(JSON.parse(r.stderr).code, 'INVALID_ARGS');
+    }
+    assert.equal(received, before);
+  });
+  await test('CLI forwards zero limits, size bounds and explicit search timeout', async () => {
+    const r = await cli(['--timeout', '60000', 'search', 'x', '--limit', '0', '--size-max', '0']);
+    assert.equal(r.code, 0, r.stderr); assert.equal(lastTimeout, '60000');
+    assert.equal(lastBody.limit, 0); assert.equal(lastBody.sizeMax, 0);
+    assert.equal((await cli(['contacts', '--limit', '0'])).code, 0);
+    assert.equal(lastBody.limit, 0); assert.equal(lastTimeout, '30000');
+  });
   await test('CLI forwards default and body-only searches, including metadata-only requests', async () => {
     for (const [args, expected] of [[['search', 'invoice'], 'fulltext'],
       [['search', 'invoice', '--body-only'], 'body'], [['search', '', '--subject', 'invoice'], 'fulltext']]) {
       const r = await cli(args);
       assert.equal(r.code, 0, r.stderr); assert.equal(lastBody.searchMode, expected);
       assert.equal(lastBody.query, args[1]);
+      assert.equal(lastTimeout, '120000');
     }
   });
   await test('actual CLI body-only output obeys max-body without changing short or uncapped output', async () => {
@@ -403,6 +644,7 @@ try {
     const { default: AdmZip } = await import('adm-zip');
     const zip = new AdmZip(xpi);
     assert.equal(zip.readAsText('src/background.js'), fs.readFileSync(build + '/extension/src/background.js', 'utf8'));
+    assert.equal(zip.readAsText('src/html-text.js'), fs.readFileSync(build + '/extension/src/html-text.js', 'utf8'));
     assert.equal(JSON.parse(zip.readAsText('manifest.json')).version, version);
   });
   fs.mkdirSync(dir + '/downloads');

@@ -59,7 +59,7 @@ function assertSafePath(path) {
 /**
  * Make an HTTP call to the bridge daemon.
  */
-export async function api(method, path, body = null, timeout = 30000) {
+export async function api(method, path, body = null, timeout = path === "/messages/search" ? 120000 : 30000) {
   const url = `${BASE_URL}${assertSafePath(path)}`;
   const headers = { "Content-Type": "application/json" };
   if (config.authToken) headers["Authorization"] = `Bearer ${config.authToken}`;
@@ -84,7 +84,7 @@ export async function api(method, path, body = null, timeout = 30000) {
         new Error(
           "Cannot connect to Thunderbird bridge at " +
             BASE_URL +
-            ". Is the bridge daemon running? See https://github.com/vitalio-sh/thunderbird-cli#quick-start"
+            ". Is the bridge daemon running? See https://github.com/reinhardullrich/thunderbird-cli/blob/main/docs/LOCAL-SETUP.md"
         ),
         { code: "BRIDGE_UNREACHABLE" }
       );

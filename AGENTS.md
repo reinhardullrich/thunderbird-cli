@@ -6,14 +6,14 @@
 
 ## What this repo ships
 
-Four published artifacts, one architecture:
+Four local components, one architecture:
 
 | Artifact | What | Where |
 |---|---|---|
-| `thunderbird-cli` | `tb` CLI (38 commands) | `cli/` → npm: `thunderbird-cli` |
-| `thunderbird-cli-bridge` | Stateless HTTP↔WS proxy daemon | `bridge/` → npm: `thunderbird-cli-bridge` |
-| `thunderbird-cli-mcp` | MCP server (12 tools for Claude Desktop) | `mcp/` → npm: `thunderbird-cli-mcp` |
-| Thunderbird WebExtension | WS client inside Thunderbird | `extension/` → signed XPI on addons.thunderbird.net |
+| `thunderbird-cli` | `tb` CLI | `cli/` |
+| `thunderbird-cli-bridge` | Stateless HTTP↔WS proxy daemon | `bridge/` |
+| `thunderbird-cli-mcp` | MCP server (12 tools for Claude Desktop) | `mcp/` |
+| Thunderbird WebExtension | WS client inside Thunderbird | `extension/` (private local XPI) |
 
 ```
 AI Agent ─→ tb CLI      ─┐
@@ -49,7 +49,7 @@ Node 20+ required. All three packages are ES modules (`"type": "module"`).
 - **ES modules** throughout, `"type": "module"` in every `package.json`.
 - **CLI framework:** `commander.js`. Command definitions in `cli/src/cli.js`; HTTP client + formatters in `cli/src/client.js`.
 - **Bridge:** vanilla Node `http` + `ws`. Zero business logic — it's a UUID-correlated proxy. Don't add state.
-- **MCP server:** `@modelcontextprotocol/sdk`. Stdio transport. The separately published package has its own `mcp/src/client.js`; keep HTTP behavior consistent with `cli/src/client.js`.
+- **MCP server:** `@modelcontextprotocol/sdk`. Stdio transport. The standalone package has its own `mcp/src/client.js`; keep HTTP behavior consistent with `cli/src/client.js`.
 - **Extension:** pure WebExtension (`manifest_version: 2`). No Experiment APIs. Compatible with Thunderbird 128+.
 
 ### Output format
@@ -109,10 +109,15 @@ The default policy allows downloads and drafts, but not sending or mailbox
 changes. Policy documentation is in `docs/ACCESS-CONTROL.md`.
 
 ```bash
-npm test && npm run test:mcp
+npm test
+npm run test:extension
+npm run test:local
+npm run test:mcp
+npm run test:bridge-auth
+npm run test:bridge-security
 ```
 
-`prepublishOnly` enforces this at publish time, but run it locally first — it'll save you a failed CI cycle. CI runs on Node 20 + 22.
+CI runs on Node 20 + 22.
 
 ## Before opening a PR
 
@@ -127,14 +132,9 @@ npm test && npm run test:mcp
 
 ## Release
 
-Tagging `vX.Y.Z` fires `.github/workflows/release.yml`:
-
-1. Runs all 80 tests
-2. Builds the unsigned XPI
-3. Finds the signed XPI in `dist/releases/` (must be checked in)
-4. Creates the GitHub Release with both XPIs attached
-
-npm publish is manual (`cd cli && npm publish`) — intentionally, so a release tag without publish is a no-op you can recover from.
+Version tags run the test workflow and a default unsigned build check only.
+No checked-in signed add-on, upload, GitHub Release or npm publish is involved.
+See [local setup](docs/LOCAL-SETUP.md) for private builds.
 
 ## Key files to know
 
@@ -143,7 +143,7 @@ npm publish is manual (`cd cli && npm publish`) — intentionally, so a release 
 | `SPEC.md` | Full technical specification — source of truth for tool surface |
 | `SECURITY.md` | Threat model, CLI defenses, agent patterns |
 | `docs/SETUP.md` | User install guide |
-| `docs/COMMANDS.md` | All 38 CLI commands reference |
+| `docs/COMMANDS.md` | CLI command reference |
 | `docs/CLAUDE.md` | Claude Code–focused CLI quick-ref (end-user oriented) |
 | `docs/distribution-log.md` | Launch venue submission tracker |
 | `skills/thunderbird-cli/SKILL.md` | End-user Claude skill (separate from this file) |
@@ -156,7 +156,7 @@ Don't propose these without discussing first:
 - **Server-side filtering logic.** Thunderbird is source of truth; we don't reimplement IMAP filter semantics.
 - **Cloud deployment.** Bridge is localhost-only by design. No remote auth, no TLS, no tunnels.
 - **New credential flow.** We never touch user email credentials. If a feature needs OAuth, it doesn't belong here.
-- **Breaking the CLI ↔ MCP symmetry.** CLI is the superset (38 cmds); MCP is the curated 12-tool subset. When adding a bulk op, CLI-only is the correct choice — don't expose it as an MCP tool unless it's individually-scoped.
+- **Breaking the CLI ↔ MCP symmetry.** CLI is the superset; MCP is the curated 12-tool subset. When adding a bulk op, CLI-only is the correct choice — don't expose it as an MCP tool unless it's individually-scoped.
 
 ## Questions / weirdness
 

@@ -1,13 +1,11 @@
 # thunderbird-cli MCP Server
 
-[![npm version](https://img.shields.io/npm/v/thunderbird-cli-mcp.svg)](https://www.npmjs.com/package/thunderbird-cli-mcp)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-**MCP server that gives Claude Desktop full access to your email through Mozilla Thunderbird.**
+Optional local MCP server. The add-on enforces this fork's access policy.
+Your MCP client receives whatever mail it requests.
 
-Read, search, compose, reply, and manage 22+ email accounts and 250K+ messages from any MCP-compatible client. All credentials stay in Thunderbird — nothing leaves your machine.
-
-Part of the [thunderbird-cli](https://github.com/vitalio-sh/thunderbird-cli) project.
+Part of the [thunderbird-cli](https://github.com/reinhardullrich/thunderbird-cli) project.
 
 ## What it does
 
@@ -18,12 +16,12 @@ Exposes 12 email management tools to Claude Desktop:
 | `email_stats` | Account/folder overview, unread counts, totals |
 | `email_search` | Cross-account search (15 filter options, relative dates) |
 | `email_list` | List folder contents with sort/pagination |
-| `email_read` | Read message (5 modes: default, headers, full, raw, check-download) |
-| `email_thread` | Get full conversation thread |
-| `email_compose` | Send/draft new email (default: draft, never auto-sends) |
+| `email_read` | Both default and full include available text and HTML. Other modes: headers, raw, check-download. |
+| `email_thread` | Get reference and subject matches |
+| `email_compose` | Compose a draft by default. Optional `from` takes an identity ID from `tb identities`. |
 | `email_reply` | Reply to message (default: draft) |
 | `email_forward` | Forward to new recipient (default: draft) |
-| `email_mark` | Read/flagged/junk flags (batch supported) |
+| `email_mark` | Pass a nonempty `messageIds` array and at least one boolean: `read`, `flagged` or `junk`. |
 | `email_archive` | Archive or move messages, including move to Trash |
 | `email_attachments` | List + download attachments (base64) |
 | `email_folders` | List folders and get info; sync returns an explicit unsupported error |
@@ -48,52 +46,15 @@ You need three things running on your machine:
 2. **The thunderbird-cli bridge daemon** running on `127.0.0.1:7700`
 3. **The thunderbird-cli WebExtension** loaded in Thunderbird
 
-See the [main repo setup guide](https://github.com/vitalio-sh/thunderbird-cli/blob/main/docs/SETUP.md) for installing the bridge and extension.
+Follow [local setup](../docs/LOCAL-SETUP.md) to install the bridge and add-on.
 
 ## Installation
 
-### Option A: npx (recommended, no install)
-
-Add to your Claude Desktop config (no installation step needed — npx fetches it on demand):
-
-```json
-{
-  "mcpServers": {
-    "thunderbird": {
-      "command": "npx",
-      "args": ["-y", "thunderbird-cli-mcp"]
-    }
-  }
-}
-```
-
-### Option B: Global install
-
-```bash
-npm install -g thunderbird-cli-mcp
-```
-
-Then in Claude Desktop config:
-
-```json
-{
-  "mcpServers": {
-    "thunderbird": {
-      "command": "tb-mcp"
-    }
-  }
-}
-```
-
-### Option C: From source
-
-```bash
-git clone https://github.com/vitalio-sh/thunderbird-cli
-cd thunderbird-cli
-npm install
-```
-
-Then in Claude Desktop config:
+Use this checkout's server, not an upstream npm package. For an authenticated
+bridge, provide the matching token through the process environment or private
+client configuration. The MCP server does not source the CLI wrapper's environment
+file. After [local setup](../docs/LOCAL-SETUP.md), replace the example path
+below with the absolute path to the server in your checkout:
 
 ```json
 {
@@ -112,10 +73,15 @@ Then in Claude Desktop config:
 |---|---|
 | macOS | `~/Library/Application Support/Claude/claude_desktop_config.json` |
 | Windows | `%APPDATA%\Claude\claude_desktop_config.json` |
+| Linux | `~/.config/Claude/claude_desktop_config.json` |
+
+After editing, restart Claude Desktop and check the tools list for `thunderbird`.
 
 ## Recommended: also install the companion skill
 
-The MCP server gives Claude *access* to the email tools. The companion [Claude Skill](https://agentskills.io) teaches Claude *how to use them well* — token-efficient `fields` selection, draft-by-default safety, trust-metadata checks, recipes for common workflows.
+The companion skill covers draft review, handling untrusted mail, and limiting
+output with `limit` on searches and `maxBody` on reads. Only the CLI supports
+`--fields`.
 
 One command on Claude Code:
 
@@ -130,12 +96,7 @@ cd skills && zip -r thunderbird-cli.zip thunderbird-cli
 # upload thunderbird-cli.zip
 ```
 
-Full skill docs: [`skills/thunderbird-cli/SKILL.md`](https://github.com/vitalio-sh/thunderbird-cli/blob/main/skills/thunderbird-cli/SKILL.md).
-
-Skipping the skill is fine — the MCP still works — but with it, Claude's defaults get noticeably safer (never-auto-send, junk-excluded, truncated bodies) without the user having to re-prompt.
-| Linux | `~/.config/Claude/claude_desktop_config.json` |
-
-After editing, **restart Claude Desktop**. You should see "thunderbird" in the MCP servers list when you click the tool icon.
+Full skill docs: [`skills/thunderbird-cli/SKILL.md`](https://github.com/reinhardullrich/thunderbird-cli/blob/main/skills/thunderbird-cli/SKILL.md).
 
 ## Configuration
 
@@ -145,24 +106,7 @@ The MCP server reads these environment variables (set in your Claude Desktop con
 |---|---|---|
 | `TB_BRIDGE_HOST` | `127.0.0.1` | Bridge daemon host |
 | `TB_BRIDGE_PORT` | `7700` | Bridge daemon HTTP port |
-| `TB_AUTH_TOKEN` | (none) | Optional auth token |
-
-Example with custom bridge host:
-
-```json
-{
-  "mcpServers": {
-    "thunderbird": {
-      "command": "npx",
-      "args": ["-y", "thunderbird-cli-mcp"],
-      "env": {
-        "TB_BRIDGE_HOST": "127.0.0.1",
-        "TB_BRIDGE_PORT": "7700"
-      }
-    }
-  }
-}
-```
+| `TB_AUTH_TOKEN` | (none) | Required for authenticated setup |
 
 ## Example prompts
 
@@ -185,16 +129,15 @@ Once configured, try these in Claude Desktop:
 - **Compose/reply/forward default to draft mode.** Claude cannot send emails without explicitly requesting `mode: "send"`.
 - **No deletion or empty-Trash API exists.** Use the move operation to move messages to the correct account's Trash folder.
 - **Search excludes junk/spam by default.** This reduces exposure but does not prevent prompt injection; all email content remains untrusted.
-- **All traffic stays on localhost.** Bridge listens on `127.0.0.1` only.
+- **The bridge is local.** Bridge listens on `127.0.0.1` only.
 - **No credentials are exposed.** Thunderbird handles all IMAP/SMTP — your passwords never leave its config.
 
-See [SECURITY.md](https://github.com/vitalio-sh/thunderbird-cli/blob/main/SECURITY.md) for the full threat model and prompt-injection defenses.
+See [SECURITY.md](https://github.com/reinhardullrich/thunderbird-cli/blob/main/SECURITY.md) for the full threat model and prompt-injection defenses.
 
 ## Troubleshooting
 
 ### "Bridge unreachable" / connection errors
-- Is the bridge daemon running on `127.0.0.1:7700`? Test: `curl http://127.0.0.1:7700/bridge/status`
-  (if the bridge was started with `TB_AUTH_TOKEN`, add `-H "Authorization: Bearer $TB_AUTH_TOKEN"`, or the call returns 401)
+- From the checkout, verify the bridge with `./tb bridge-status`.
 - Is Thunderbird running with the extension loaded?
 - Check Thunderbird's add-on debugging console for WebSocket errors
 
@@ -205,17 +148,17 @@ See [SECURITY.md](https://github.com/vitalio-sh/thunderbird-cli/blob/main/SECURI
 
 ### "Request timed out" on send
 - SMTP send can take 30-60s on first connection
-- The MCP server uses a 30s default — for sends, use the CLI directly with `--timeout 60000`
+- Search defaults to 120s; other requests default to 30s. Check whether a send completed before any retry.
 
 ## Development
 
 ```bash
-git clone https://github.com/vitalio-sh/thunderbird-cli
+git clone https://github.com/reinhardullrich/thunderbird-cli
 cd thunderbird-cli
-npm install
-npm run test:mcp    # 34 integration tests against mock bridge
+npm ci --ignore-scripts
+npm run test:mcp
 ```
 
 ## License
 
-MIT — see [LICENSE](https://github.com/vitalio-sh/thunderbird-cli/blob/main/LICENSE)
+MIT — see [LICENSE](https://github.com/reinhardullrich/thunderbird-cli/blob/main/LICENSE)

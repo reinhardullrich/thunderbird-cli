@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Updated ws to 8.23.1, the MCP SDK to 1.32.0 and its cross-spawn dependency to 7.1.2.
+- Derived text is marked with `parts.textFromHtml`. Failed conversions retain the HTML and attachments with a `parts.textConversionWarning` instead of losing the read.
+
 ### Removed
 - All message/folder deletion commands, MCP deletion operations, API handlers and deletion permissions. No config can enable them. Use explicit move-to-Trash instead; old deletion configuration keys fail validation.
 - Bundled older upstream signed XPIs with full-access deletion code; build this fork rather than installing those stale artifacts.
@@ -17,6 +21,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add-on-enforced JSON access policy shared by CLI and optional MCP: always-on reading/searching, switchable attachment downloads (on by default), draft preparation, and separately gated sending/mailbox operations. XPI builds validate settings and derive native permissions; `tb access` reports the installed policy. Existing installed or signed upstream add-ons are unchanged.
 
 ### Fixed
+- MCP mark requires a nonempty ID array and at least one flag. MCP help clarifies sender identity lookup and HTML availability in both default and full reads.
+- MCP search now recommends its `limit` parameter instead of the CLI-only `--fields` flag.
+- Attachment metadata without a part ID stays separate from body text. HTML preformatted blocks keep indentation, spacing and blank lines.
+- Thread results include the requested message even when neither ID nor subject lookup finds it. The service test verifies its unit without a desktop login.
+- Threads report unavailable headers. HTML-only mail gains a plain-text representation, adapted from upstream #53, without replacing the HTML or native text.
+- CLI projections retain failed batch rows. Body limits also cover compose plain text and inline image sources. Malformed numeric options fail before requests, and a zero contact limit returns no contacts.
+- Search formats only selected headers and gets a 120-second default in the CLI and MCP. Explicit CLI timeouts still take precedence.
+- CI includes the local transport, draft and private-build tests. Tags validate this fork without publishing artifacts; setup guides use the matching checkout and add-on.
+- Search now selects the newest matches across all pages. Sender and recipient filters match partial names and domains before limiting results (upstream #54 and #55).
 - Plain-text notes in HTML replies and inline forwards use explicit line breaks for Outlook. Inline forwards keep Thunderbird's automatic CC/BCC recipients (adapted from upstream #50 and #51).
 - General searches now match subject, sender or body by default, with explicit CLI `search --body-only` and MCP `searchMode: "body"`. This uses native queries, not the Gloda index, and never silently retries a failed search in a narrower mode.
 - CLI and MCP reject unsafe request paths before HTTP; bridge and clients distinguish timeouts, disconnected extensions and missing resources. Timeout errors warn that native work may continue.

@@ -60,7 +60,7 @@ function assertSafePath(path) {
 /**
  * Make API call to bridge
  */
-export async function api(method, path, body = null, timeout = 30000) {
+export async function api(method, path, body = null, timeout = path === "/messages/search" ? 120000 : 30000) {
   const url = `${BASE_URL}${assertSafePath(path)}`;
   const headers = { "Content-Type": "application/json" };
   if (config.authToken) headers["Authorization"] = `Bearer ${config.authToken}`;
@@ -108,7 +108,8 @@ export function getConfig() {
 
 function pickFields(obj, fields) {
   const result = {};
-  for (const f of fields) {
+  // A failed batch row must remain identifiable even with a narrow projection.
+  for (const f of obj.error ? ["id", "error", "code"] : fields) {
     if (f in obj) result[f] = obj[f];
   }
   return result;
@@ -145,24 +146,24 @@ function truncateBody(data, maxChars) {
   if (Array.isArray(data)) return data.map(item => truncateBody(item, maxChars));
   if (data && typeof data === "object") {
     const result = { ...data };
+    const cap = (obj, key) => {
+      if (typeof obj[key] === "string" && obj[key].length > maxChars) {
+        obj[key] = truncateBody(obj[key], maxChars);
+        obj[key + "Truncated"] = true;
+      }
+    };
+    for (const key of ["body", "plainTextBody", "raw"]) cap(result, key);
     if (result.parts && typeof result.parts === "object") {
       result.parts = { ...result.parts };
-      if (typeof result.parts.text === "string" && result.parts.text.length > maxChars) {
-        result.parts.text = result.parts.text.slice(0, maxChars) + "\n...[truncated]";
-        result.parts.textTruncated = true;
-      }
-      if (typeof result.parts.html === "string" && result.parts.html.length > maxChars) {
-        result.parts.html = result.parts.html.slice(0, maxChars) + "\n...[truncated]";
-        result.parts.htmlTruncated = true;
-      }
+      cap(result.parts, "text");
+      cap(result.parts, "html");
     }
-    if (typeof result.body === "string" && result.body.length > maxChars) {
-      result.body = result.body.slice(0, maxChars) + "\n...[truncated]";
-      result.bodyTruncated = true;
-    }
-    if (typeof result.raw === "string" && result.raw.length > maxChars) {
-      result.raw = result.raw.slice(0, maxChars) + "\n...[truncated]";
-      result.rawTruncated = true;
+    if (Array.isArray(result.inlineImages)) {
+      result.inlineImages = result.inlineImages.map(image => {
+        const copy = { ...image };
+        cap(copy, "src");
+        return copy;
+      });
     }
     if (result.messages) result.messages = result.messages.map((m) => truncateBody(m, maxChars));
     return result;

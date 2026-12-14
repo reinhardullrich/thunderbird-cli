@@ -323,13 +323,10 @@ tb read-batch <id1,id2,id3> --fields id,from,subject,body
 ### 8. Threads / Conversations
 
 ```bash
-# Get full thread for a message
+# Reference and heuristic subject matches in chronological order
 tb thread <messageId>
-# Returns: all related messages sorted chronologically
-# Resolves References and In-Reply-To headers across all accounts
-
-# Thread summary (headers only, for token efficiency)
-tb thread <messageId> --headers
+# If raw and full headers are both unavailable the request fails.
+# Use --fields id,subject,date,threadMatch for a compact summary.
 ```
 
 ### 9. Messages — Flags & Tags
@@ -596,7 +593,7 @@ covered by it.
 | `EXTENSION_DISCONNECTED` | Thunderbird extension not connected to bridge |
 | `AUTH_REQUIRED` | Bridge requires `TB_AUTH_TOKEN`; the request had none or the wrong one |
 | `FORBIDDEN` | Bridge refused a browser `Origin` or non-local `Host` header (see `TB_BRIDGE_CORS_ORIGINS`, `TB_BRIDGE_ALLOWED_HOSTS`) |
-| `TIMEOUT` | Request to extension timed out (30s) |
+| `TIMEOUT` | Request timed out (120s search, 30s other client requests) |
 | `NOT_FOUND` | Message/folder/account not found |
 | `INVALID_ARGS` | Bad CLI arguments |
 | `THUNDERBIRD_ERROR` | Error from Thunderbird messenger API |
@@ -612,7 +609,7 @@ Extension → Bridge (WS): {"id": "uuid", "result": {...}}
 Bridge → CLI (HTTP):  200 OK  {...}
 ```
 
-Timeout: 30 seconds. Configurable via `--timeout <ms>` flag on CLI.
+Client timeout: 120 seconds for search, 30 seconds otherwise. Configurable via `--timeout <ms>` flag on CLI.
 
 ### Extension Implementation Notes
 
@@ -1081,20 +1078,9 @@ The MCP catalog is intentionally tight to keep the LLM's tool list focused and p
 
 ### Distribution
 
-The MCP server is published to npm as `thunderbird-cli-mcp` with a `tb-mcp` binary. Users add it to their Claude Desktop config:
-
-```json
-{
-  "mcpServers": {
-    "thunderbird": {
-      "command": "npx",
-      "args": ["-y", "thunderbird-cli-mcp"]
-    }
-  }
-}
-```
-
-See `mcp/README.md` for the full integration guide.
+Use the [local MCP server](mcp/README.md#installation) from this fork.
+Upstream npm packages are not builds of this checkout. Tags validate the
+fork without publishing packages or attaching add-ons.
 
 ---
 

@@ -7,7 +7,7 @@
  * Output: dist/thunderbird-cli-<version>.xpi
  *
  * The .xpi file is a standard ZIP with manifest.json at the root.
- * Ready for submission to addons.thunderbird.net for signing.
+ * Authenticated builds are private and must never be published.
  */
 
 import AdmZip from "adm-zip";
@@ -165,4 +165,4 @@ console.log(`\nNext steps:`);
 console.log(`  1. Install locally for testing:`);
 console.log(`     Thunderbird → Add-ons → ⚙️  → Install Add-on From File → ${xpiName}`);
 if (token) console.log("  Private authenticated build: never publish or share this XPI.");
-else console.log("  Public build: submit to https://addons.thunderbird.net/developers/addon/submit/");
+else console.log("  No bridge token embedded; see docs/LOCAL-SETUP.md for authenticated installation.");

@@ -1,10 +1,14 @@
 name: tests
 
 on:
+  workflow_call:
   push:
     branches: [main]
   pull_request:
     branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -23,15 +27,19 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci --ignore-scripts
 
       - name: Syntax check all JS files
         run: |
           node -c cli/src/cli.js
           node -c cli/src/client.js
           node -c bridge/bridge.js
+          node -c mcp/src/client.js
           node -c mcp/src/server.js
           node -c mcp/src/tools.js
+          node -c extension/src/access-config.js
+          node -c extension/src/access-control.js
+          node -c extension/src/html-text.js
           node -c extension/src/background.js
           node -c extension/src/thread-utils.js
 
@@ -46,6 +54,9 @@ jobs:
 
       - name: Run extension background-script tests (mocked messenger API)
         run: npm run test:extension
+
+      - name: Test draft handling, authenticated transport and private builds (synthetic)
+        run: npm run test:local
 
       - name: Run MCP server integration tests (mock)
         run: npm run test:mcp

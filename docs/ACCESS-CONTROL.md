@@ -6,6 +6,11 @@ an operation policy, not per-user or per-account authentication.
 
 ## Configure and install
 
+For an authenticated installation, follow [local setup](LOCAL-SETUP.md)
+including its private build command, existing add-on ID and version requirements.
+The following build without an auth file is only for an isolated test bridge
+without a token. Never substitute it for the authenticated installation.
+
 1. Copy `access.example.json` to `access.local.json` (ignored by Git).
 2. Change the boolean values you need.
 3. Run `npm run build:xpi -- --access-config access.local.json`.

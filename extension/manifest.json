@@ -20,6 +20,6 @@
     "tabs"
   ],
   "background": {
-    "scripts": ["src/access-config.js", "src/access-control.js", "src/thread-utils.js", "src/background.js"]
+    "scripts": ["src/access-config.js", "src/access-control.js", "src/thread-utils.js", "src/html-text.js", "src/background.js"]
   }
 }

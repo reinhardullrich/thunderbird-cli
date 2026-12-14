@@ -26,38 +26,27 @@ The four runtime components are intentionally separated:
 Prerequisites: Node.js 20+, Thunderbird 128+ for live testing.
 
 ```bash
-git clone https://github.com/vitalio-sh/thunderbird-cli
+git clone https://github.com/reinhardullrich/thunderbird-cli
 cd thunderbird-cli
-npm install     # installs all workspace deps (cli, bridge, mcp)
-```
-
-### Running the stack
-
-```bash
-# Terminal 1: bridge daemon
-node bridge/bridge.js
-
-# In Thunderbird: about:debugging → Load Temporary Add-on → extension/manifest.json
-
-# Terminal 2: test the CLI
-node cli/src/cli.js health
-node cli/src/cli.js stats
+npm ci --ignore-scripts
 ```
 
 ### Tests
 
-```bash
-npm test           # CLI/bridge integration (46 tests, mock bridge)
-npm run test:mcp   # MCP server integration (34 tests, spawns server)
-```
-
-Both test suites use a mock bridge + mock extension running in-process — no Thunderbird needed.
-
-For live testing against your real Thunderbird:
+Run all six suites from the checkout. They use synthetic mail and isolated
+test servers; no running Thunderbird or private configuration is needed.
 
 ```bash
-TB_BRIDGE_HOST=127.0.0.1 node cli/src/cli.js health
+npm test
+npm run test:local
+npm run test:extension
+npm run test:mcp
+npm run test:bridge-auth
+npm run test:bridge-security
 ```
+
+For live testing, follow [local setup](docs/LOCAL-SETUP.md) and check
+`./tb health` and `./tb access`. Never publish the private build or environment.
 
 ## Adding a new CLI command
 
@@ -109,7 +98,7 @@ Use the GitHub issue templates. Include:
 - Fork, branch, PR against `main`
 - Include tests for new functionality
 - Update docs (`README.md`, `docs/CLAUDE.md`, `mcp/README.md`) if user-facing
-- Run `npm test && npm run test:mcp` before submitting
+- Run all six suites before submitting
 
 ## License
 

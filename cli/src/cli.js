@@ -24,8 +24,8 @@ program
   .option("-f, --format <type>", "output format: json, compact, table", "json")
   .option("--fields <csv>", "comma-separated fields to include in output")
   .option("--compact", "strip null values and minimize output")
-  .option("--max-body <chars>", "truncate message bodies to N characters")
-  .option("--timeout <ms>", "request timeout in milliseconds", "30000");
+  .option("--max-body <chars>", "truncate message bodies to N characters", parseBodyLimit)
+  .option("--timeout <ms>", "timeout in ms (search: 120000, other commands: 30000)", parseTimeout);
 
 // ─── Helpers ──────────────────────────────────────────────────────────
 
@@ -33,12 +33,22 @@ function getOutputOpts(globalOpts) {
   const opts = {};
   if (globalOpts.fields) opts.fields = globalOpts.fields.split(",").map(s => s.trim());
   if (globalOpts.compact) opts.compact = true;
-  if (globalOpts.maxBody) opts.maxBody = parseInt(globalOpts.maxBody);
+  if (globalOpts.maxBody) opts.maxBody = globalOpts.maxBody;
   return opts;
 }
 
-function getTimeout(globalOpts) {
-  return parseInt(globalOpts.timeout) || 30000;
+function parseBodyLimit(value) {
+  const count = parseCount(value);
+  if (!count) throw Object.assign(new Error("--max-body must be positive"), { code: "INVALID_ARGS" });
+  return count;
+}
+
+function parseTimeout(value) {
+  const ms = parseCount(value);
+  if (!ms || ms > 2147483647) {
+    throw Object.assign(new Error("--timeout must be 1 to 2147483647 ms"), { code: "INVALID_ARGS" });
+  }
+  return ms;
 }
 
 function run(fn) {
@@ -91,7 +101,7 @@ program
   .description("Check if Thunderbird bridge is running")
   .action(run(async () => {
     const g = program.opts();
-    const data = await api("GET", "/health", null, getTimeout(g));
+    const data = await api("GET", "/health", null, g.timeout);
     output(data, g.format, getOutputOpts(g));
   }));
 
@@ -102,7 +112,7 @@ program
   .description("Show the access policy enforced by the installed Thunderbird add-on")
   .action(run(async () => {
     const g = program.opts();
-    output(await api("GET", "/access", null, getTimeout(g)), g.format, getOutputOpts(g));
+    output(await api("GET", "/access", null, g.timeout), g.format, getOutputOpts(g));
   }));
 
 program
@@ -110,7 +120,7 @@ program
   .description("Get bridge status (works without extension)")
   .action(run(async () => {
     const g = program.opts();
-    const data = await api("GET", "/bridge/status", null, getTimeout(g));
+    const data = await api("GET", "/bridge/status", null, g.timeout);
     output(data, g.format, getOutputOpts(g));
   }));
 
@@ -121,7 +131,7 @@ program
   .description("List all email accounts")
   .action(run(async () => {
     const g = program.opts();
-    const data = await api("GET", "/accounts", null, getTimeout(g));
+    const data = await api("GET", "/accounts", null, g.timeout);
     output(data, g.format, getOutputOpts(g));
   }));
 
@@ -130,7 +140,7 @@ program
   .description("Get account details")
   .action(run(async (accountId) => {
     const g = program.opts();
-    const data = await api("GET", `/accounts/${accountId}`, null, getTimeout(g));
+    const data = await api("GET", `/accounts/${accountId}`, null, g.timeout);
     output(data, g.format, getOutputOpts(g));
   }));
 
@@ -141,7 +151,7 @@ program
   .description("List all identities")
   .action(run(async () => {
     const g = program.opts();
-    const data = await api("GET", "/identities", null, getTimeout(g));
+    const data = await api("GET", "/identities", null, g.timeout);
     output(data, g.format, getOutputOpts(g));
   }));
 
@@ -155,7 +165,7 @@ program
     const g = program.opts();
     const fmt = g.format;
     const outOpts = getOutputOpts(g);
-    const timeout = getTimeout(g);
+    const timeout = g.timeout;
 
     if (opts.all) {
       const accounts = await api("GET", "/accounts", null, timeout);
@@ -182,7 +192,7 @@ program
   .description("Get folder details")
   .action(run(async (folderId) => {
     const g = program.opts();
-    const data = await api("POST", "/folders/info", { folderId }, getTimeout(g));
+    const data = await api("POST", "/folders/info", { folderId }, g.timeout);
     output(data, g.format, getOutputOpts(g));
   }));
 
@@ -193,7 +203,7 @@ program
   .description("Create a subfolder")
   .action(run(async (parentFolderId, name) => {
     const g = program.opts();
-    const data = await api("POST", "/folders/create", { parentFolderId, name }, getTimeout(g));
+    const data = await api("POST", "/folders/create", { parentFolderId, name }, g.timeout);
     output(data, g.format, getOutputOpts(g));
   }));
 
@@ -204,7 +214,7 @@ program
   .description("Rename a folder")
   .action(run(async (folderId, newName) => {
     const g = program.opts();
-    const data = await api("POST", "/folders/rename", { folderId, newName }, getTimeout(g));
+    const data = await api("POST", "/folders/rename", { folderId, newName }, g.timeout);
     output(data, g.format, getOutputOpts(g));
   }));
 
@@ -216,7 +226,7 @@ program
   .option("--folders", "include per-folder breakdown")
   .action(run(async (accountId, opts) => {
     const g = program.opts();
-    const timeout = getTimeout(g);
+    const timeout = g.timeout;
 
     if (accountId || opts.folders) {
       const body = {};
@@ -255,7 +265,7 @@ program
     const g = program.opts();
     const body = {
       query,
-      limit: parseInt(opts.limit),
+      limit: parseCount(opts.limit),
       searchMode: opts.bodyOnly ? "body" : "fulltext",
     };
     if (opts.account) body.accountId = opts.account;
@@ -269,11 +279,11 @@ program
     if (opts.since) body.fromDate = parseRelativeDate(opts.since);
     if (opts.until) body.toDate = parseRelativeDate(opts.until);
     if (opts.hasAttachment) body.hasAttachment = true;
-    if (opts.sizeMin) body.sizeMin = parseInt(opts.sizeMin);
-    if (opts.sizeMax) body.sizeMax = parseInt(opts.sizeMax);
+    if (opts.sizeMin !== undefined) body.sizeMin = parseCount(opts.sizeMin);
+    if (opts.sizeMax !== undefined) body.sizeMax = parseCount(opts.sizeMax);
     if (opts.includeJunk) body.includeJunk = true;
 
-    const data = await api("POST", "/messages/search", body, getTimeout(g));
+    const data = await api("POST", "/messages/search", body, g.timeout);
     output(data, g.format, getOutputOpts(g));
   }));
 
@@ -292,15 +302,15 @@ program
     const g = program.opts();
     const body = {
       folderId,
-      limit: parseInt(opts.limit),
+      limit: parseCount(opts.limit),
     };
     if (opts.unread) body.unreadOnly = true;
     if (opts.flagged) body.flagged = true;
-    if (opts.offset) body.offset = parseInt(opts.offset);
+    if (opts.offset !== undefined) body.offset = parseCount(opts.offset);
     if (opts.sort) body.sort = opts.sort;
     if (opts.sortOrder) body.sortOrder = opts.sortOrder;
 
-    const data = await api("POST", "/messages/list", body, getTimeout(g));
+    const data = await api("POST", "/messages/list", body, g.timeout);
     output(data, g.format, getOutputOpts(g));
   }));
 
@@ -314,9 +324,10 @@ program
   .option("--full", "include HTML body")
   .option("--body-only", "just text body, no JSON wrapper")
   .option("--check-download", "check download state")
-  .action(run(async (messageId, opts) => {
+  .action(run(async (rawId, opts) => {
+    const messageId = parseMessageId(rawId);
     const g = program.opts();
-    const timeout = getTimeout(g);
+    const timeout = g.timeout;
     const outOpts = getOutputOpts(g);
 
     if (opts.raw) {
@@ -333,7 +344,14 @@ program
       output(data, g.format, outOpts);
     } else if (opts.bodyOnly) {
       const data = await api("GET", `/messages/${messageId}`, null, timeout);
-      output(data.parts?.text || data.body || "", g.format, { ...outOpts, raw: true });
+      const text = data.parts?.text || data.body || "";
+      if (!text.trim() && data.parts?.html) {
+        if (data.parts.textConversionWarning) {
+          throw new Error("HTML-to-text conversion failed. Read without --body-only to inspect parts.html.");
+        }
+        throw new Error("No readable text in this HTML message. Read without --body-only to inspect parts.html.");
+      }
+      output(text, g.format, { ...outOpts, raw: true });
     } else {
       const data = await api("GET", `/messages/${messageId}`, null, timeout);
       output(data, g.format, outOpts);
@@ -348,7 +366,7 @@ program
   .action(run(async (messageIds) => {
     const g = program.opts();
     const ids = parseIds(messageIds);
-    const data = await api("POST", "/messages/read-batch", { messageIds: ids }, getTimeout(g));
+    const data = await api("POST", "/messages/read-batch", { messageIds: ids }, g.timeout);
     output(data, g.format, getOutputOpts(g));
   }));
 
@@ -360,7 +378,7 @@ program
   .option("--headers", "headers only for each message")
   .action(run(async (messageId) => {
     const g = program.opts();
-    const data = await api("GET", `/messages/${messageId}/thread`, null, getTimeout(g));
+    const data = await api("GET", `/messages/${parseMessageId(messageId)}/thread`, null, g.timeout);
     output(data, g.format, getOutputOpts(g));
   }));
 
@@ -376,13 +394,13 @@ program
   .action(run(async (opts) => {
     const g = program.opts();
     const body = {
-      hours: parseInt(opts.hours),
-      limit: parseInt(opts.limit),
+      hours: parseCount(opts.hours),
+      limit: parseCount(opts.limit),
     };
     if (opts.unread) body.unreadOnly = true;
     if (opts.account) body.accountId = opts.account;
 
-    const data = await api("POST", "/recent", body, getTimeout(g));
+    const data = await api("POST", "/recent", body, g.timeout);
     output(data, g.format, getOutputOpts(g));
   }));
 
@@ -397,7 +415,7 @@ program
     const data = await api("POST", "/messages/move", {
       messageIds: ids,
       destinationFolderId: folderId,
-    }, getTimeout(g));
+    }, g.timeout);
     output(data, g.format, getOutputOpts(g));
   }));
 
@@ -412,7 +430,7 @@ program
     const data = await api("POST", "/messages/copy", {
       messageIds: ids,
       destinationFolderId: folderId,
-    }, getTimeout(g));
+    }, g.timeout);
     output(data, g.format, getOutputOpts(g));
   }));
 
@@ -424,7 +442,7 @@ program
   .action(run(async (messageIds) => {
     const g = program.opts();
     const ids = parseIds(messageIds);
-    const data = await api("POST", "/messages/archive", { messageIds: ids }, getTimeout(g));
+    const data = await api("POST", "/messages/archive", { messageIds: ids }, g.timeout);
     output(data, g.format, getOutputOpts(g));
   }));
 
@@ -442,7 +460,7 @@ program
   .action(run(async (messageIds, opts) => {
     const g = program.opts();
     const ids = parseIds(messageIds);
-    const timeout = getTimeout(g);
+    const timeout = g.timeout;
 
     const flags = {};
     if (opts.read) flags.read = true;
@@ -472,7 +490,7 @@ program
   .description("List available tags")
   .action(run(async () => {
     const g = program.opts();
-    const data = await api("GET", "/tags", null, getTimeout(g));
+    const data = await api("GET", "/tags", null, g.timeout);
     output(data, g.format, getOutputOpts(g));
   }));
 
@@ -482,9 +500,10 @@ program
   .command("tag <messageId> <tag>")
   .description("Add/remove tag on a message")
   .option("--remove", "remove tag instead of adding")
-  .action(run(async (messageId, tag, opts) => {
+  .action(run(async (rawId, tag, opts) => {
+    const messageId = parseMessageId(rawId);
     const g = program.opts();
-    const timeout = getTimeout(g);
+    const timeout = g.timeout;
 
     const msg = await api("GET", `/messages/${messageId}`, null, timeout);
     let tags = msg.tags || [];
@@ -494,7 +513,7 @@ program
       if (!tags.includes(tag)) tags.push(tag);
     }
     const data = await api("POST", "/messages/update", {
-      messageId: parseMessageId(messageId),
+      messageId,
       tags,
     }, timeout);
     output(data, g.format, getOutputOpts(g));
@@ -507,7 +526,7 @@ program
   .description("Create a new tag")
   .action(run(async (key, label, color) => {
     const g = program.opts();
-    const data = await api("POST", "/tags/create", { key, tag: label, color }, getTimeout(g));
+    const data = await api("POST", "/tags/create", { key, tag: label, color }, g.timeout);
     output(data, g.format, getOutputOpts(g));
   }));
 
@@ -560,7 +579,7 @@ program
       payload.draft = true;
     }
 
-    const data = await api("POST", "/compose", payload, getTimeout(g));
+    const data = await api("POST", "/compose", payload, g.timeout);
     output(data, g.format, getOutputOpts(g));
   }));
 
@@ -605,7 +624,7 @@ program
       payload.draft = true;
     }
 
-    const data = await api("POST", "/reply", payload, getTimeout(g));
+    const data = await api("POST", "/reply", payload, g.timeout);
     output(data, g.format, getOutputOpts(g));
   }));
 
@@ -615,7 +634,7 @@ program.command("inspect-compose <tabId>")
   .description("Inspect an unsent composer, reply linkage and attachments")
   .action(run(async tabId => {
     const g = program.opts();
-    output(await api("GET", `/compose/${parseCount(tabId)}`, null, getTimeout(g)), g.format, getOutputOpts(g));
+    output(await api("GET", `/compose/${parseCount(tabId)}`, null, g.timeout), g.format, getOutputOpts(g));
   }));
 
 program
@@ -642,7 +661,7 @@ program
       payload.draft = true;
     }
 
-    const data = await api("POST", "/forward", payload, getTimeout(g));
+    const data = await api("POST", "/forward", payload, g.timeout);
     output(data, g.format, getOutputOpts(g));
   }));
 
@@ -653,7 +672,7 @@ program
   .description("List attachments for a message")
   .action(run(async (messageId) => {
     const g = program.opts();
-    const data = await api("GET", `/messages/${messageId}/attachments`, null, getTimeout(g));
+    const data = await api("GET", `/messages/${parseMessageId(messageId)}/attachments`, null, g.timeout);
     output(data, g.format, getOutputOpts(g));
   }));
 
@@ -665,9 +684,10 @@ program
   .option("--output <path>", "file path to write")
   .option("--all", "download all attachments")
   .option("--output-dir <dir>", "directory for --all downloads")
-  .action(run(async (messageId, partName, opts) => {
+  .action(run(async (rawId, partName, opts) => {
+    const messageId = parseMessageId(rawId);
     const g = program.opts();
-    const timeout = getTimeout(g);
+    const timeout = g.timeout;
     const { writeFileSync, mkdirSync } = await import("fs");
     const { join } = await import("path");
 
@@ -708,7 +728,7 @@ program
   .command("fetch [messageId]")
   .description("Fetch message content from server")
   .option("--folder <folderId>", "fetch messages in folder")
-  .option("-l, --limit <n>", "limit for folder fetch")
+  .option("-l, --limit <n>", "limit for folder fetch", parseCount)
   .action(run(async (messageId, opts) => {
     const g = program.opts();
     const body = {};
@@ -716,9 +736,9 @@ program
       body.messageId = parseMessageId(messageId);
     } else if (opts.folder) {
       body.folderId = opts.folder;
-      if (opts.limit) body.limit = parseInt(opts.limit);
+      if (opts.limit !== undefined) body.limit = opts.limit;
     }
-    const data = await api("POST", "/messages/fetch", body, getTimeout(g));
+    const data = await api("POST", "/messages/fetch", body, g.timeout);
     output(data, g.format, getOutputOpts(g));
   }));
 
@@ -729,7 +749,7 @@ program
   .description("Check download status of a message")
   .action(run(async (messageId) => {
     const g = program.opts();
-    const data = await api("GET", `/messages/${messageId}/download-status`, null, getTimeout(g));
+    const data = await api("GET", `/messages/${parseMessageId(messageId)}/download-status`, null, g.timeout);
     output(data, g.format, getOutputOpts(g));
   }));
 
@@ -742,14 +762,14 @@ program
   .option("-l, --limit <n>", "max results")
   .action(run(async (opts) => {
     const g = program.opts();
-    if (opts.book || opts.limit) {
+    if (opts.book || opts.limit !== undefined) {
       const body = {};
       if (opts.book) body.book = opts.book;
-      if (opts.limit) body.limit = parseInt(opts.limit);
-      const data = await api("POST", "/contacts/search", body, getTimeout(g));
+      if (opts.limit !== undefined) body.limit = parseCount(opts.limit);
+      const data = await api("POST", "/contacts/search", body, g.timeout);
       output(data, g.format, getOutputOpts(g));
     } else {
-      const data = await api("GET", "/contacts", null, getTimeout(g));
+      const data = await api("GET", "/contacts", null, g.timeout);
       output(data, g.format, getOutputOpts(g));
     }
   }));
@@ -765,8 +785,8 @@ program
     const g = program.opts();
     const body = { query };
     if (opts.book) body.book = opts.book;
-    if (opts.limit) body.limit = parseInt(opts.limit);
-    const data = await api("POST", "/contacts/search", body, getTimeout(g));
+    if (opts.limit !== undefined) body.limit = parseCount(opts.limit);
+    const data = await api("POST", "/contacts/search", body, g.timeout);
     output(data, g.format, getOutputOpts(g));
   }));
 
@@ -777,7 +797,7 @@ program
   .description("Get contact details")
   .action(run(async (contactId) => {
     const g = program.opts();
-    const data = await api("GET", `/contacts/${contactId}`, null, getTimeout(g));
+    const data = await api("GET", `/contacts/${contactId}`, null, g.timeout);
     output(data, g.format, getOutputOpts(g));
   }));
 
@@ -795,7 +815,7 @@ program
     } else if (folderId) {
       body.folderId = folderId;
     }
-    const data = await api("POST", "/sync", body, getTimeout(g));
+    const data = await api("POST", "/sync", body, g.timeout);
     output(data, g.format, getOutputOpts(g));
   }));
 
@@ -806,7 +826,7 @@ program
   .description("Read current folder counts (not IMAP sync progress)")
   .action(run(async (folderId) => {
     const g = program.opts();
-    const data = await api("POST", "/sync/status", { folderId }, getTimeout(g));
+    const data = await api("POST", "/sync/status", { folderId }, g.timeout);
     output(data, g.format, getOutputOpts(g));
   }));
 
@@ -820,10 +840,10 @@ bulk
   .option("-l, --limit <n>", "batch size", "100")
   .action(run(async (folderId, opts) => {
     const g = program.opts();
-    const timeout = getTimeout(g);
+    const timeout = g.timeout;
     const list = await api("POST", "/messages/list", {
       folderId,
-      limit: parseInt(opts.limit),
+      limit: parseCount(opts.limit),
       unreadOnly: true,
     }, timeout);
 
@@ -845,7 +865,7 @@ bulk
   .option("-l, --limit <n>", "batch size", "100")
   .action(run(async (fromFolderId, toFolderId, opts) => {
     const g = program.opts();
-    const timeout = getTimeout(g);
+    const timeout = g.timeout;
     const list = await api("POST", "/messages/list", {
       folderId: fromFolderId,
       limit: parseCount(opts.limit),
@@ -879,7 +899,7 @@ bulk
   .option("-l, --limit <n>", "batch size", "100")
   .action(run(async (folderId, tagKey, opts) => {
     const g = program.opts();
-    const timeout = getTimeout(g);
+    const timeout = g.timeout;
     const body = { folderId, tagKey };
     if (opts.olderThan !== undefined) body.olderThan = parseCount(opts.olderThan);
     if (opts.from) body.from = opts.from;
@@ -897,8 +917,8 @@ bulk
   .action(run(async (folderId, opts) => {
     const g = program.opts();
     const body = { folderId };
-    if (opts.limit) body.limit = parseInt(opts.limit);
-    const data = await api("POST", "/bulk/fetch", body, getTimeout(g));
+    if (opts.limit !== undefined) body.limit = parseCount(opts.limit);
+    const data = await api("POST", "/bulk/fetch", body, g.timeout);
     output(data, g.format, getOutputOpts(g));
   }));
 

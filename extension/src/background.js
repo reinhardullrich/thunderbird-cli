@@ -267,8 +267,8 @@ async function handleRequest({ method, path, body }) {
     const q = {};
     if (query) q[searchMode === "body" ? "body" : "fullText"] = query;
     if (accountId) q.accountId = accountId;
-    if (fromAddress) q.author = fromAddress;
-    if (toAddress) q.recipients = toAddress;
+    const fromPart = addressFilter(q, "author", fromAddress);
+    const toPart = addressFilter(q, "recipients", toAddress);
     if (subject) q.subject = subject;
     if (headerMessageId) q.headerMessageId = stripAngleBrackets(headerMessageId);
     if (unreadOnly) q.unread = true;
@@ -285,9 +285,12 @@ async function handleRequest({ method, path, body }) {
       if (sizeMax != null) q.size.max = sizeMax;
     }
 
-    const result = await collectMessages(
-      () => messenger.messages.query(q), limit
-    );
+    const result = await collectMessages(() => messenger.messages.query(q), limit, {
+      compare: newestFirst,
+      accept: msg => (!fromPart || (msg.author || "").toLowerCase().includes(fromPart)) &&
+        (!toPart || [msg.recipients, msg.ccList, msg.bccList].some(list =>
+          list?.some(address => address.toLowerCase().includes(toPart)))),
+    });
     if (query) result.searchMode = searchMode;
     return result;
   }
@@ -452,6 +455,7 @@ async function handleRequest({ method, path, body }) {
   if (threadMatch && method === "GET") {
     const msgId = parseInt(threadMatch[1]);
     const msg = await messenger.messages.get(msgId);
+    if (!msg) throw Object.assign(new Error("Message not found"), { code: "NOT_FOUND" });
 
     // getFull() does not reliably expose RFC 2822 headers; parse them from the raw source.
     let ids = new Set();
@@ -462,13 +466,16 @@ async function handleRequest({ method, path, body }) {
     if (ids.size === 0) {
       try {
         const full = await messenger.messages.getFull(msgId);
+        if (!full?.headers) throw new Error("Missing message headers");
         const header = (name) => full.headers?.[name]?.[0] || "";
         ids = new Set([
           ...parseReferences(header("references")),
           ...parseReferences(header("in-reply-to")),
           stripAngleBrackets(header("message-id")),
         ].filter(Boolean));
-      } catch {}
+      } catch (error) {
+        throw new Error(`Thread header lookup failed: ${error.message}`);
+      }
     }
     // messages.query() matches headerMessageId without angle brackets
     if (msg?.headerMessageId) ids.add(stripAngleBrackets(msg.headerMessageId));
@@ -506,6 +513,8 @@ async function handleRequest({ method, path, body }) {
       }
     }
 
+    // A message can have neither a searchable Message-ID nor a subject.
+    if (!seen.has(msgId)) add(formatMessage(msg), "original");
     thread.sort((a, b) => new Date(a.date) - new Date(b.date));
     return { thread, count: thread.length };
   }
@@ -708,7 +717,7 @@ async function handleRequest({ method, path, body }) {
     const since = new Date(Date.now() - hours * 60 * 60 * 1000);
     const result = await collectMessages(
       () => messenger.messages.query({ fromDate: since }), limit,
-      { unreadOnly, accountId: accountId || null, compare: (a, b) => new Date(b.date) - new Date(a.date) }
+      { unreadOnly, accountId: accountId || null, compare: newestFirst }
     );
     result.since = since.toISOString();
     return result;
@@ -718,6 +727,10 @@ async function handleRequest({ method, path, body }) {
 
   if (path === "/contacts/search" && method === "POST") {
     const { query, book, limit: contactLimit } = body || {};
+    if (contactLimit !== undefined && (!Number.isSafeInteger(contactLimit) || contactLimit < 0)) {
+      throw Object.assign(new Error("INVALID_ARGS: contact limit must be a nonnegative integer"), { code: "INVALID_ARGS" });
+    }
+    if (contactLimit === 0) return [];
     const books = await messenger.addressBooks.list();
     const all = [];
     for (const b of books) {
@@ -731,9 +744,8 @@ async function handleRequest({ method, path, body }) {
           if (!name.toLowerCase().includes(q) && !email.toLowerCase().includes(q)) continue;
         }
         all.push({ id: c.id, name, email, book: b.name });
-        if (contactLimit && all.length >= contactLimit) break;
+        if (all.length === contactLimit) return all;
       }
-      if (contactLimit && all.length >= contactLimit) break;
     }
     return all;
   }
@@ -858,27 +870,36 @@ function formatMessage(msg) {
   };
 }
 
-function extractParts(part, result = { text: "", html: "", attachments: [] }) {
-  if (!part) return result;
+function extractParts(part) {
+  const result = { text: "", html: "", attachments: [] };
+  collectParts(part, result);
+  if (!result.text.trim() && result.html) {
+    try {
+      result.text = htmlToText(result.html);
+      if (result.text) result.textFromHtml = true;
+    } catch {
+      // Keep the original without exposing parser errors that may contain mail content.
+      result.textConversionWarning = "HTML-to-text conversion failed. Original HTML is available in parts.html.";
+    }
+  }
+  return result;
+}
+
+function collectParts(part, result) {
+  if (!part) return;
   const ct = (part.contentType || "").toLowerCase();
-  const attachment = part.name || part.headers?.["content-disposition"]?.some(value => /^attachment\b/i.test(value));
-  if (attachment && part.partName) {
+  const attachment = part.name || part.headers?.["content-disposition"]?.some(value => /^\s*attachment\b/i.test(value));
+  if (attachment) {
     result.attachments.push({ name: part.name || "unnamed", contentType: ct,
       partName: part.partName, size: part.size });
-    return result;
+    return;
   }
   if (ct === "text/plain" && part.body) result.text += part.body;
   else if (ct === "text/html" && part.body) result.html += part.body;
-  else if (part.name || (ct && !ct.startsWith("multipart/"))) {
-    if (part.partName && ct !== "text/plain" && ct !== "text/html") {
-      result.attachments.push({
-        name: part.name || "unnamed", contentType: ct,
-        partName: part.partName, size: part.size,
-      });
-    }
+  else if (part.partName && ct && !ct.startsWith("multipart/") && ct !== "text/plain" && ct !== "text/html") {
+    result.attachments.push({ name: "unnamed", contentType: ct, partName: part.partName, size: part.size });
   }
-  if (part.parts) for (const sub of part.parts) extractParts(sub, result);
-  return result;
+  if (part.parts) for (const sub of part.parts) collectParts(sub, result);
 }
 
 async function flattenFolders(folder, depth = 0) {
@@ -909,6 +930,27 @@ async function countFolder(folder, stats) {
   }
 }
 
+// Thunderbird matches complete addresses natively, but misses domains and fragments.
+function addressFilter(query, field, value) {
+  if (value == null || value === "") return null;
+  if (typeof value !== "string" || !value.trim()) {
+    throw Object.assign(new Error(field + " filter must be a nonempty string"), { code: "INVALID_ARGS" });
+  }
+  const text = value.trim();
+  if (text.includes(";") || /^[^\s@<>;,]+@[^\s@<>;,]+$/.test(text) ||
+      /^[^<>]*<[^\s@<>;,]+@[^\s@<>;,]+>$/.test(text)) {
+    query[field] = text;
+    return null;
+  }
+  return text.toLowerCase();
+}
+
+function newestFirst(a, b) {
+  // Compare native dates before formatting the selected page. Undated messages go last.
+  if (!a.date || !b.date) return Number(!!b.date) - Number(!!a.date);
+  return b.date - a.date;
+}
+
 async function collectMessages(queryFn, limit, { unreadOnly = false, flaggedOnly = false, offset = 0, accountId = null, compare = null, accept = null } = {}) {
   if ((limit !== Infinity && (!Number.isSafeInteger(limit) || limit < 0)) ||
       !Number.isSafeInteger(offset) || offset < 0) {
@@ -916,6 +958,7 @@ async function collectMessages(queryFn, limit, { unreadOnly = false, flaggedOnly
   }
   let page = await queryFn();
   const messages = [];
+  const keep = offset + limit + 1;
   let skipped = 0;
   let failed = false;
   try {
@@ -930,14 +973,18 @@ async function collectMessages(queryFn, limit, { unreadOnly = false, flaggedOnly
         if (!compare && messages.length >= limit) {
           return { messages, total: messages.length, offset, hasMore: true };
         }
-        messages.push(formatMessage(msg));
+        messages.push(compare ? msg : formatMessage(msg));
+        // Keep the best candidates plus one for hasMore, not the entire mailbox.
+        if (compare && messages.length >= 2 * keep) {
+          messages.sort(compare);
+          messages.length = keep;
+        }
       }
       if (!page.id) break;
       page = await messenger.messages.continueList(page.id);
     }
-    // ponytail: sorted pages retain all matching headers; index only if mailbox size requires it.
     if (compare) messages.sort(compare);
-    const selected = compare ? messages.slice(offset, offset + limit) : messages;
+    const selected = compare ? messages.slice(offset, offset + limit).map(formatMessage) : messages;
     return { messages: selected, total: selected.length, offset,
       hasMore: !!compare && messages.length > offset + limit };
   } catch (error) {

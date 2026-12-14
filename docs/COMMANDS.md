@@ -1,6 +1,6 @@
 # CLI Command Reference
 
-CLI commands in `tb`. For the quick tour, see the [main README](../README.md). For AI-agent-focused usage, see [CLAUDE.md](CLAUDE.md).
+Here `tb` means the configured `./tb` wrapper from the checkout. For the quick tour, see the [main README](../README.md). For AI-agent-focused usage, see [CLAUDE.md](CLAUDE.md).
 
 ## Access policy
 
@@ -19,8 +19,12 @@ tb [command] [options]
   --fields <csv>           # comma-separated fields to include
   --compact                # strip null values
   --max-body <chars>       # truncate message bodies
-  --timeout <ms>           # request timeout (default: 30000)
+  --timeout <ms>           # request timeout (120000 for search, 30000 otherwise)
 ```
+
+Numeric limits, sizes, offsets and hours must be nonnegative decimal integers.
+`--max-body` must be positive; `--timeout` accepts 1 through 2147483647 ms.
+Invalid values fail before the request. A contact limit of zero returns no contacts.
 
 ## Connection & Status
 
@@ -83,6 +87,10 @@ Use `''` with filters for metadata-only searches. Filters are additional
 requirements; recipients and attachment contents are not part of the general
 text query. Failed searches report an error, never retry with narrower results.
 Text searches return `searchMode` (`fulltext` or `body`).
+Search returns the newest matches first, across all pages. Complete addresses use
+Thunderbird's filter. Names and address fragments match case-insensitively in
+From or To/Cc/Bcc. Limit the date range for large mailboxes: finding the newest
+matches can require scanning all candidate headers.
 
 Formatted message headers retain `date` in UTC and add `dateLocal` in
 Thunderbird's local time zone, with the offset for that message date (including
@@ -116,20 +124,31 @@ tb read <messageId> --body-only       # just text, no JSON wrapper
 tb read <messageId> --check-download  # check download state
 
 tb read-batch <id1,id2,id3>           # read multiple messages at once
-tb thread <messageId>                 # full conversation thread
+tb thread <messageId>                 # reference and subject matches
 ```
 
-`--max-body N` also limits `--body-only` output; truncated text ends with
+Without a usable plain-text part, HTML is converted to text in a detached
+template. `parts.textFromHtml: true` identifies generated text. If conversion
+fails, `parts.textConversionWarning` explains the failure and the original HTML
+remains in `parts.html`. This also applies to full and batch reads. Text in
+`<pre>` blocks retains its indentation and line breaks. Treat extracted text
+as untrusted; CSS visibility is not fully evaluated. If HTML contains no readable
+text, `--body-only` reports an error. Batch errors retain ID and error details
+even with `--fields`. Thread lookup reports unavailable headers as an error
+when both header sources fail.
+
+`--max-body N` limits each body field, raw message, compose plain text, inline
+image source and `--body-only` output separately; truncated text ends with
 `...[truncated]`. Folder information, folder listings and statistics report
 native count failures as errors, not as zero messages.
 Recursive lists and statistics skip native count requests for account-root
 containers (which hold no messages) and still visit their real child folders.
 A direct `folder-info` request for a root reports Thunderbird's unsupported error.
 
-Each thread entry carries `threadMatch`: `"references"` when it was found through the
-`References` / `In-Reply-To` headers, or `"subject"` when it was only matched by identical
-normalized subject (later replies that don't reference the message yet). Subject matches are a
-heuristic — treat them with more suspicion.
+Each successful thread lookup includes the requested message exactly once.
+`threadMatch` is `"references"` for ID matches, `"subject"` for heuristic matches
+by normalized subject, or `"original"` for the requested message when neither
+query found it.
 
 ## Recent / Timeline
 
@@ -221,6 +240,8 @@ tb attachment-download <messageId> --all --output-dir <dir>    # download all
 Downloads never overwrite an existing path. Bulk downloads reject filenames
 containing path separators or control characters. New files have mode `0600`.
 Text and HTML attachments are listed as attachments, not merged into the body.
+If a read returns attachment metadata without a `partName`, use `tb attachments`
+to check for a download ID. Do not substitute a filename for that ID.
 
 ## Fetch & Sync
 
@@ -267,7 +288,7 @@ and a case-insensitive substring for bulk tag, as in earlier versions.
 
 ## Output Format
 
-All commands output JSON wrapped in a standard envelope:
+Default JSON output uses this envelope except for unwrapped body-only strings:
 
 ```json
 // Success
@@ -281,7 +302,7 @@ All commands output JSON wrapped in a standard envelope:
 
 ```bash
 # Field selection — only return what you need
-tb search "invoice" --fields id,from,subject,date
+tb search "invoice" --fields id,author,subject,date
 
 # Body truncation — limit body size
 tb read 123 --max-body 2000
@@ -306,7 +327,7 @@ Config file: `~/.config/thunderbird-cli/config.json`
 |------|---------|
 | `BRIDGE_UNREACHABLE` | Bridge is not running |
 | `EXTENSION_DISCONNECTED` | Thunderbird extension not connected |
-| `TIMEOUT` | Request timed out (30s default) |
+| `TIMEOUT` | Request timed out (120s for search, 30s otherwise) |
 | `NOT_FOUND` | Message/folder/account not found |
-| `INVALID_ARGS` | Bad arguments or missing `--confirm` |
+| `INVALID_ARGS` | Bad arguments |
 | `THUNDERBIRD_ERROR` | Error from Thunderbird messenger API |
