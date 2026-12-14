@@ -212,6 +212,8 @@ tb reply <messageId> [options]
   --html                   # supplied reply body is HTML
   --draft / --open / --send
 
+tb inspect-compose <tabId> [--skip-image-check]
+
 tb forward <messageId> [options]
   --to <address>           # required
   --body <text>            # additional text
@@ -222,7 +224,11 @@ HTML replies and forwards preserve native quote/image nodes by inserting only th
 
 Replies prepend the supplied text to Thunderbird's generated reply body, keeping
 its quotation and reply metadata. If preparation fails after opening a window,
-the error identifies that window; inspect it before retrying.
+the error identifies that window; inspect it before retrying. If the editor
+is unavailable after a failed reply or forward, use
+`tb inspect-compose TAB_ID --skip-image-check`. This still reads the native
+draft, message link and attachments. It does not check inline image loading
+or remove images. Requires the matching add-on.
 
 Forwards use Thunderbird's native inline forward: the original message is visible
 in the body and its attachments are retained. Supplied text is prepended without

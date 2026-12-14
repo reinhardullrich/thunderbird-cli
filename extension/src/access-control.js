@@ -39,6 +39,7 @@ function accessPermissions(policy) {
   return permissions;
 }
 
+const COMPOSE_INSPECTION = /^\/compose\/(\d+)(\/details)?$/;
 const READ_POST_PATHS = new Set([
   "/folders/info", "/messages/search", "/messages/list", "/messages/read-batch",
   "/messages/fetch", "/stats", "/recent", "/contacts/search", "/sync/status", "/bulk/fetch",
@@ -54,7 +55,7 @@ function authorizeRequest(method, path, body = {}) {
   const requireAccess = key => {
     if (!ACCESS_POLICY[key]) throw Object.assign(new Error(`FORBIDDEN: access setting '${key}' is disabled`), { code: "FORBIDDEN" });
   };
-  if (method === "GET" && /^\/compose\/\d+$/.test(path)) {
+  if (method === "GET" && COMPOSE_INSPECTION.test(path)) {
     requireAccess("compose");
     return;
   }

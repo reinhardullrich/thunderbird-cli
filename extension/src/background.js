@@ -157,18 +157,19 @@ async function handleRequest({ method, path, body }) {
     }
   }
   authorizeRequest(method, path, body);
-  const composeMatch = path.match(/^\/compose\/(\d+)$/);
+  const composeMatch = path.match(COMPOSE_INSPECTION);
   if (composeMatch && method === "GET") {
     const tabId = Number(composeMatch[1]);
     const details = await messenger.compose.getComposeDetails(tabId);
+    const attachments = await messenger.compose.listAttachments(tabId);
+    if (composeMatch[2]) return { ...details, attachments, inlineImagesSkipped: true };
     const [inlineImages] = await messenger.tabs.executeScript(tabId, {
       code: `Array.from(document.images, image => ({
         src: image.getAttribute("src"), complete: image.complete,
         naturalWidth: image.naturalWidth, naturalHeight: image.naturalHeight
       }))`,
     });
-    return { ...details, inlineImages,
-      attachments: await messenger.compose.listAttachments(tabId) };
+    return { ...details, attachments, inlineImages };
   }
   if (path === "/access" && method === "GET") {
     return { read: true, policy: ACCESS_POLICY };

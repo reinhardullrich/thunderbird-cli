@@ -33,7 +33,7 @@ than silently enabling composition.
 | Key | Default | What it allows |
 |---|---|---|
 | `downloadAttachments` | true | Dedicated attachment downloads, including `--all` |
-| `compose` | true | Prepare/open/save new messages, replies and forwards without sending |
+| `compose` | true | Prepare/open/save drafts and inspect compose windows with or without the image check; no sending |
 | `send` | false | Send through compose, reply or forward; also requires `compose` |
 | `move` | false | Move existing messages, including bulk move |
 | `copy` | false | Copy existing messages into another folder |

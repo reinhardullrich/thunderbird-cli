@@ -419,7 +419,12 @@ tb forward <messageId> [options]
 
 Replies and inline forwards insert the new text into the existing native editor;
 they do not replace the quoted body. Composer inspection includes inline image
-load state and natural dimensions.
+load state and natural dimensions. Both `GET /compose/:tabId` and
+`GET /compose/:tabId/details` require compose access. The latter is used only
+with `tb inspect-compose TAB_ID --skip-image-check`: it returns native compose
+details and attachment metadata with `inlineImagesSkipped: true` instead of
+`inlineImages`, without running a script in the editor. Neither mode infers
+the related message ID from the request.
 
 Forwards use native inline forwarding, retaining the original body, attachments
 and forward linkage. Additional text is prepended to that native body.

@@ -82,6 +82,14 @@ for (const [path, key, body] of writes) {
     context({ compose: false, downloadAttachments: false, [key]: true }).authorizeRequest("POST", path, body);
   });
 }
+await test("both inspection modes require compose before touching Thunderbird", async () => {
+  const ctx = context({ compose: false });
+  for (const path of ["/compose/7", "/compose/7/details"]) {
+    await assert.rejects(ctx.handleRequest({ method: "GET", path }), /FORBIDDEN.*compose/);
+    context().authorizeRequest("GET", path);
+  }
+  assert.equal(ctx.nativeCalls(), 0);
+});
 await test("send blocked before opening a window for compose, reply and forward", async () => {
   for (const path of ["/compose", "/reply", "/forward"]) {
     const ctx = context();
@@ -241,6 +249,21 @@ await test("real bridge, CLI and MCP handlers preserve add-on denial and access 
       await assert.rejects(tools.find(t => t.name === name).handler(args, api), error => error.code === "FORBIDDEN");
     }
     assert.equal(ctx.nativeCalls(), 0);
+
+    ctx.messenger.compose = {
+      getComposeDetails: async id => ({ relatedMessageId: 42, subject: "Draft " + id }),
+      listAttachments: async () => [],
+    };
+    ctx.messenger.tabs = { executeScript: async () => { throw Error("Editor unavailable"); } };
+    const inspect = ["cli/src/cli.js", "inspect-compose", "7"];
+    const full = await child(inspect);
+    assert.notEqual(full.code, 0);
+    assert.match(full.stderr, /Editor unavailable/);
+    const details = await child([...inspect, "--skip-image-check"]);
+    assert.equal(details.code, 0, details.stderr);
+    assert.deepEqual(JSON.parse(details.stdout).data, {
+      relatedMessageId: 42, subject: "Draft 7", attachments: [], inlineImagesSkipped: true,
+    });
   } finally {
     if (peer) peer.terminate();
     if (bridge && bridge.exitCode === null) { const exited = once(bridge, "exit"); bridge.kill(); await exited; }

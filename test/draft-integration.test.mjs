@@ -167,3 +167,26 @@ console.log('PASS: native inline forward retains plain/HTML quotation and attach
 original.type = 'reply';
 await assert.rejects(request({ method: 'POST', path: '/reply', body: { messageId: 42, body: 'Reply', open: true } }), /Reply tab 7.*inspect it.*Native update failed/);
 console.log('PASS: reply/forward insert only new HTML, retain native image nodes, preserve line breaks and surface insertion failures');
+
+// The editor can remain unavailable after insertion fails. Never infer the link from the request.
+for (const type of ['reply', 'forward']) {
+  original.type = type;
+  original.relatedMessageId = 42;
+  const prepare = body => request({ method: 'POST', path: '/' + type,
+    body: { messageId: 42, open: true, to: [forward.to], body } });
+  const inspectDetails = () => request({ method: 'GET', path: '/compose/7/details' });
+  await assert.rejects(prepare('Test'), /inspect it.*Native update failed/);
+  await assert.rejects(request({ method: 'GET', path: '/compose/7' }), /Native update failed/);
+  const draft = await inspectDetails();
+  assert.equal(draft.relatedMessageId, 42);
+  assert.equal(draft.body, original.body);
+  assert.equal(draft.attachments, nativeAttachments);
+  assert.equal(draft.inlineImagesSkipped, true);
+  assert.equal('inlineImages' in draft, false);
+  for (const id of [88, undefined]) {
+    original.relatedMessageId = id;
+    await assert.rejects(prepare(''), /metadata verification failed/);
+    assert.equal((await inspectDetails()).relatedMessageId, id);
+  }
+}
+console.log('PASS: failed replies and forwards remain inspectable without editor access and report only native links');

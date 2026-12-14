@@ -632,9 +632,11 @@ program
 
 program.command("inspect-compose <tabId>")
   .description("Inspect an unsent composer, reply linkage and attachments")
-  .action(run(async tabId => {
+  .option("--skip-image-check", "Read the draft without running the inline image check in the editor")
+  .action(run(async (tabId, opts) => {
     const g = program.opts();
-    output(await api("GET", `/compose/${parseCount(tabId)}`, null, g.timeout), g.format, getOutputOpts(g));
+    const path = `/compose/${parseCount(tabId)}${opts.skipImageCheck ? "/details" : ""}`;
+    output(await api("GET", path, null, g.timeout), g.format, getOutputOpts(g));
   }));
 
 program
